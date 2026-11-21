@@ -1328,6 +1328,7 @@ export const UI_STRINGS = [
   "Speaking and Listening",
   "Biggest caches now",
   "Entries kept in memory by each cache (they are emptied when not used). A cache that keeps growing is what to look at before a restart.",
+  "Open class page", "Move {name} to", "Move {name} from {from} to {to}? Their account, answers and levels stay.", "Fix a name, move a student to another class, or take them out", "Moved to {cls}.", "Moved to {cls}. {n} open assignment(s) from this class no longer show in their My Work (answers are kept).", "Moving a student to a class of another grade changes their grade. Ask the school admin.", "Choose the class to move the student to.",
 ] as const;
 
 export type UiString = (typeof UI_STRINGS)[number];

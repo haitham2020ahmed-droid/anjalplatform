@@ -97,8 +97,24 @@ export default async function TeacherHome({ searchParams }: { searchParams?: Pro
           <p className="text-sm font-medium text-muted">{t("Hello, {name}", { name: String(me.displayName) })}</p>
           <h1 className="text-2xl text-ink">{t("Home")}{k && <span className="ms-2 text-sm font-normal text-muted"><bdi>{k.name}</bdi> · {t("Grade {n}", { n: k.grade })}</span>}</h1>
         </div>
-        {k && <div className="w-full sm:w-44"><AddStudentButton classId={k.id} className={k.name} /></div>}
+        {k && <div className="w-full sm:w-44"><AddStudentButton classId={k.id} className={k.name} classes={h.classes} /></div>}
       </header>
+
+      {/* 🩹 Nov 2026 (owner: "a teacher of two classes saw only one on Home"): every class of the teacher, one tap away —
+         the class shown below (Assign, Find a skill, Enrichment) is the chosen one; the numbers and Needs attention
+         cover all of them */}
+      {h.classes.length > 1 && (
+        <nav aria-label={t("My classes")} className="mb-3 flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold text-ink-2">{t("My classes")}:</span>
+          {h.classes.map((c) => (
+            <Link key={c.id} prefetch={false} href={`/teacher?classId=${encodeURIComponent(c.id)}`} aria-current={k?.id === c.id ? "page" : undefined}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold ring-1 ${k?.id === c.id ? "bg-brand-navy text-white ring-brand-navy" : "bg-surface text-ink ring-line hover:ring-brand-teal"}`}>
+              <bdi>{c.name}</bdi><span className={`text-xs font-normal ${k?.id === c.id ? "text-white/80" : "text-muted"}`}>· {t("Grade {n}", { n: c.grade })} · {t("{n} students", { n: c.students })}</span>
+            </Link>
+          ))}
+          {k && <Link prefetch={false} href={`/teacher/classes/${encodeURIComponent(k.id)}`} className="text-sm font-semibold text-brand-teal hover:underline">{t("Open class page")} →</Link>}
+        </nav>
+      )}
 
       <p className="mb-3 text-sm text-ink-2">{dailySummary}</p>
 

@@ -8,6 +8,8 @@
  *   renameClassStudent     fix the display name of a student in the teacher's own class
  *   removeFromClass        the student leaves THIS class (ClassMembership.leftAt); the account is never deleted
  *                          (deleting / archiving stays with the admin)
+ *   moveToClass            Nov 2026 (owner): the student moves from this class to ANOTHER class of the same teacher
+ *                          (same grade; a move to another grade changes the student's grade → the school admin)
  *   teachersCanAddStudents the school's switch "Teachers can add students" (SchoolSetting; ON when never set)
  *
  * Only the class's own teacher (or the school admin): assertClassAccess. Every change is audited (actor = teacher).
@@ -187,4 +189,55 @@ export async function removeFromClass(repo: Repo, actor: Actor, input: { classId
   });
   await audit(repo, { actorId: actor.userId, action: "student.class.leave", entityType: "Student", entityId: s(st.id), before: { classId: s(klass.id) }, after: { classId: null, via: "teacher.class", withdrawn }, at: now });
   return { withdrawn };
+}
+
+// ------------------------------------------------------------------ move to another class (owner, Nov 2026)
+
+export interface MoveTarget { id: string; name: string; grade: number }
+
+/**
+ * The classes a student of `classId` can be moved to by this person: the teacher's OTHER classes of the same grade
+ * (the school admin: every class of the school — a move to another grade then changes the student's grade).
+ */
+export async function moveTargets(repo: Repo, actor: Actor, classId: string): Promise<MoveTarget[]> {
+  const klass = await ownClass(repo, actor, classId);
+  const { accessibleClasses } = await import("./assign");
+  const rows = (await accessibleClasses(repo, actor)).filter((c) => s(c.id) !== s(klass.id) && !c.deletedAt);
+  const admin = actor.role === "SCHOOL_ADMIN" || actor.role === "SUPER_ADMIN";
+  const pick = admin ? rows : rows.filter((c) => s(c.gradeId) === s(klass.gradeId));
+  if (!pick.length) return [];
+  const grades = new Map((await repo.findMany("Grade", { id: { in: [...new Set(pick.map((c) => s(c.gradeId)))] } }, { select: ["id", "level"] })).map((g) => [s(g.id), Number(g.level)]));
+  return pick.map((c) => ({ id: s(c.id), name: s(c.name), grade: grades.get(s(c.gradeId)) ?? 0 })).sort((a, b) => a.grade - b.grade || a.name.localeCompare(b.name));
+}
+
+export const MOVE_OTHER_GRADE_MESSAGE = "Moving a student to a class of another grade changes their grade. Ask the school admin.";
+
+/**
+ * The student leaves `fromClassId` and joins `toClassId` (both the teacher's own classes, same grade). Their account,
+ * answers, levels and history stay; the old class's unfinished work leaves their list and the new class's open work
+ * is added (as the admin's move does). The school admin may move across grades (then: the admin's moveStudent).
+ */
+export async function moveToClass(repo: Repo, actor: Actor, input: { fromClassId: string; toClassId: string; studentId: string }, now = new Date()): Promise<{ withdrawn: number; className: string }> {
+  if (!input.toClassId || input.toClassId === input.fromClassId) throw new ValidationError("Choose the class to move the student to.");
+  const from = await ownClass(repo, actor, input.fromClassId);
+  const to = await ownClass(repo, actor, input.toClassId);
+  if (s(from.schoolId) !== s(to.schoolId)) throw new ForbiddenError("You do not teach this class.");
+  const { st, u } = await ownStudent(repo, actor, from, input.studentId, now, "student.class.move");
+  const admin = actor.role === "SCHOOL_ADMIN" || actor.role === "SUPER_ADMIN";
+  if (s(from.gradeId) !== s(to.gradeId)) {
+    if (!admin) throw new ValidationError(MOVE_OTHER_GRADE_MESSAGE);
+    const { moveStudent } = await import("../admin/users");
+    const r = await moveStudent(repo, actor, s(u.id), s(to.id), now);
+    return { withdrawn: r.withdrawn, className: s(to.name) };
+  }
+  const withdrawn = await repo.transaction(async (tx) => {
+    await tx.updateMany("ClassMembership", { classId: from.id, studentId: st.id, leftAt: null }, { leftAt: now });
+    const prior = await tx.findUnique("ClassMembership", { classId: to.id, studentId: st.id });
+    if (!prior) await tx.create("ClassMembership", { classId: to.id, studentId: st.id, joinedAt: now });
+    else if (prior.leftAt) await tx.updateMany("ClassMembership", { classId: to.id, studentId: st.id }, { leftAt: null, joinedAt: now });
+    await addNewClassWork(tx, s(st.id), s(to.id)); // catch them up on the new class's already-open work
+    return withdrawOldClassWork(tx, s(st.id), [s(from.id)], s(to.id)); // the old class's unfinished work leaves their list
+  });
+  await audit(repo, { actorId: actor.userId, action: "student.class.move", entityType: "Student", entityId: s(st.id), before: { classId: s(from.id) }, after: { classId: s(to.id), via: "teacher.class", withdrawn }, at: now });
+  return { withdrawn, className: s(to.name) };
 }

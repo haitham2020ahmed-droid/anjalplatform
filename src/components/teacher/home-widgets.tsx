@@ -25,7 +25,7 @@ export function ClassSelect({ classes, value }: { classes: { id: string; name: s
 }
 
 /** ➕ Add Student: the username only (password = username). */
-export function AddStudentButton({ classId, className }: { classId: string; className: string }) {
+export function AddStudentButton({ classId, className, classes = [] }: { classId: string; className: string; classes?: { id: string; name: string; grade: number }[] }) {
   const t = useT();
   const ref = useRef<HTMLDialogElement>(null);
   const [round, setRound] = useState(0);
@@ -35,21 +35,28 @@ export function AddStudentButton({ classId, className }: { classId: string; clas
         <span aria-hidden="true">➕</span> {t("Add Student")}
       </button>
       <dialog ref={ref} className="w-[min(92vw,28rem)] rounded-2xl p-0 backdrop:bg-slate-900/40" aria-label={t("Add Student")}>
-        <AddStudentForm key={round} classId={classId} className={className} close={() => ref.current?.close()} />
+        <AddStudentForm key={round} classId={classId} className={className} classes={classes} close={() => ref.current?.close()} />
       </dialog>
     </>
   );
 }
 
-function AddStudentForm({ classId, className, close }: { classId: string; className: string; close: () => void }) {
+function AddStudentForm({ classId, className, classes, close }: { classId: string; className: string; classes: { id: string; name: string; grade: number }[]; close: () => void }) {
   const t = useT();
   const router = useRouter();
   const [state, action, pending] = useActionState<AddStudentState, FormData>(addStudentAction, {});
   useEffect(() => { if (state.added) router.refresh(); }, [state.added, router]);
   return (
     <form action={action} className="space-y-4 p-6">
-      <input type="hidden" name="classId" value={classId} />
-      <h2 className="text-lg font-semibold text-brand-navy">{t("Add Student")} · <bdi>{className}</bdi></h2>
+      {/* 🩹 Nov 2026 (owner): a teacher of 2+ classes chooses the class (it was always the class shown on Home) */}
+      {classes.length > 1 && !state.added ? (
+        <label className="block text-sm font-semibold text-slate-700">{t("Class")}
+          <select name="classId" defaultValue={classId} className={`${field} mt-1`}>
+            {classes.map((c) => <option key={c.id} value={c.id}>{c.name} · {t("Grade {n}", { n: c.grade })}</option>)}
+          </select>
+        </label>
+      ) : <input type="hidden" name="classId" value={classId} />}
+      <h2 className="text-lg font-semibold text-brand-navy">{t("Add Student")}{classes.length > 1 ? (state.added ? <> · <bdi>{state.added.className}</bdi></> : null) : <> · <bdi>{className}</bdi></>}</h2>
       {state.added ? (
         <div role="status" className="rounded-xl bg-teal-50 p-4 text-teal-950 ring-1 ring-teal-200">
           <p className="font-semibold">✓ {t("Student added")}</p>

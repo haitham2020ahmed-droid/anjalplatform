@@ -1,7 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { addStudentsByNameAction, removeFromClassAction, renameClassStudentAction, type ClassStudentsState } from "@/app/teacher/class-students-actions";
+import { addStudentsByNameAction, moveToClassAction, removeFromClassAction, renameClassStudentAction, type ClassStudentsState } from "@/app/teacher/class-students-actions";
 import { LoginCards } from "@/components/accounts/login-cards";
 import { BTN_PRIMARY, BTN_SECONDARY } from "@/components/ui-kit/tokens";
 import { useT } from "@/i18n/client";
@@ -14,7 +14,7 @@ const MAX = 40;
  * ➕ Add students (names, one per line) · ✏️ fix a name · take a student out of this class — on the teacher's class page.
  * After adding, the new accounts (username + password) are shown once with "Print login cards" for just these.
  */
-export function ClassStudentsManager({ classId, className, schoolName, canAdd, students }: { classId: string; className: string; schoolName: string; canAdd: boolean; students: ManagedStudent[] }) {
+export function ClassStudentsManager({ classId, className, schoolName, canAdd, students, moveTargets = [] }: { classId: string; className: string; schoolName: string; canAdd: boolean; students: ManagedStudent[]; moveTargets?: { id: string; name: string; grade: number }[] }) {
   const t = useT();
   const router = useRouter();
   const [text, setText] = useState("");
@@ -23,6 +23,7 @@ export function ClassStudentsManager({ classId, className, schoolName, canAdd, s
   const [draft, setDraft] = useState("");
   const [note, setNote] = useState<ClassStudentsState>({});
   const [pending, start] = useTransition();
+  const [moveTo, setMoveTo] = useState<Record<string, string>>({});
   const count = text.split(/\r?\n/).filter((l) => l.trim()).length;
   const created = state.result?.created ?? [];
 
@@ -35,6 +36,13 @@ export function ClassStudentsManager({ classId, className, schoolName, canAdd, s
   const remove = (s: ManagedStudent) => {
     if (!window.confirm(t("Take {name} out of this class? The account and their work stay; the admin can place them in another class.", { name: s.name }))) return;
     start(async () => { const r = await removeFromClassAction(classId, s.studentId); setNote(r); if (!r.error) router.refresh(); });
+  };
+  // 🔀 Nov 2026 (owner): move a student to another of the teacher's classes (same grade)
+  const move = (s: ManagedStudent) => {
+    const to = moveTargets.find((c) => c.id === (moveTo[s.studentId] ?? ""));
+    if (!to) return;
+    if (!window.confirm(t("Move {name} from {from} to {to}? Their account, answers and levels stay.", { name: s.name, from: className, to: to.name }))) return;
+    start(async () => { const r = await moveToClassAction(classId, s.studentId, to.id); setNote(r); if (!r.error) router.refresh(); });
   };
   const print = () => {
     document.body.classList.add("print-new-cards");
@@ -89,9 +97,9 @@ export function ClassStudentsManager({ classId, className, schoolName, canAdd, s
       )}
 
       <details className="mt-3 rounded-xl p-3 ring-1 ring-slate-200 print:hidden">
-        <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-brand-navy">✏️ {t("Fix a name or take a student out of this class")}</summary>
+        <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-brand-navy">✏️ {t(moveTargets.length ? "Fix a name, move a student to another class, or take them out" : "Fix a name or take a student out of this class")}</summary>
         {note.error && <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-1.5 text-sm text-red-700">{t(note.error)}</p>}
-        {note.message && !note.error && <p role="status" className="mt-2 text-sm text-emerald-800">{t(note.message, note.withdrawn ? { n: note.withdrawn } : undefined)}</p>}
+        {note.message && !note.error && <p role="status" className="mt-2 text-sm text-emerald-800">{t(note.message, { n: note.withdrawn ?? 0, cls: note.className ?? "" })}</p>}
         {students.length === 0 ? <p className="mt-2 text-sm text-slate-500">{t("No students in this class yet")}</p> : (
           <ul className="mt-2 divide-y divide-slate-100">
             {students.map((s) => (
@@ -106,6 +114,16 @@ export function ClassStudentsManager({ classId, className, schoolName, canAdd, s
                   <>
                     <span className="flex-1"><bdi className="font-medium text-brand-navy">{s.name}</bdi> <span className="font-mono text-xs text-slate-500" dir="ltr">{s.username}</span></span>
                     <button type="button" onClick={() => { setEditing(s.studentId); setDraft(s.name); setNote({}); }} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-brand-teal hover:underline">✏️ {t("Fix name")}</button>
+                    {moveTargets.length > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <select aria-label={t("Move {name} to", { name: s.name })} value={moveTo[s.studentId] ?? ""} onChange={(e) => setMoveTo((m) => ({ ...m, [s.studentId]: e.target.value }))}
+                          className="min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm">
+                          <option value="">{t("Move to…")}</option>
+                          {moveTargets.map((c) => <option key={c.id} value={c.id}>{c.name} · {t("Grade {n}", { n: c.grade })}</option>)}
+                        </select>
+                        <button type="button" disabled={pending || !moveTo[s.studentId]} onClick={() => move(s)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-brand-teal hover:underline disabled:opacity-50">🔀 {t("Move")}</button>
+                      </span>
+                    )}
                     <button type="button" disabled={pending} onClick={() => remove(s)} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-red-700 hover:underline">{t("Take out of {cls}", { cls: className })}</button>
                   </>
                 )}

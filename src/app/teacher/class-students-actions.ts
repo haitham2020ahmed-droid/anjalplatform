@@ -4,13 +4,13 @@ import { revalidatePath } from "next/cache";
 import { repo, requireActor } from "@/server/auth/next";
 import { ForbiddenError } from "@/server/auth/rbac";
 import { ValidationError } from "@/server/curriculum-admin";
-import { addStudentsByName, removeFromClass, renameClassStudent, type AddByNameResult } from "@/server/teacher/class-students";
+import { addStudentsByName, moveToClass, removeFromClass, renameClassStudent, type AddByNameResult } from "@/server/teacher/class-students";
 
 const STAFF = ["TEACHER", "SCHOOL_ADMIN", "SUPER_ADMIN"] as const;
 const known = (e: unknown) => e instanceof ValidationError || e instanceof ForbiddenError || (e as { status?: number })?.status === 403;
 const str = (v: unknown, max: number) => String(v ?? "").slice(0, max);
 
-export type ClassStudentsState = { error?: string; message?: string; result?: AddByNameResult; withdrawn?: number };
+export type ClassStudentsState = { error?: string; message?: string; result?: AddByNameResult; withdrawn?: number; className?: string };
 
 function refresh(classId: string) {
   // the class page, Home, Download Accounts and the class QR sign-in list all read the class live
@@ -45,5 +45,17 @@ export async function removeFromClassAction(classId: string, studentId: string):
     return withdrawn > 0
       ? { message: "Removed from this class. {n} open assignment(s) from this class no longer show in their My Work (answers are kept).", withdrawn }
       : { message: "Removed from this class." };
+  } catch (e) { if (known(e)) return { error: (e as Error).message }; throw e; }
+}
+
+/** 🔀 Move a student to another of the teacher's classes (same grade) — owner, Nov 2026. */
+export async function moveToClassAction(classId: string, studentId: string, toClassId: string): Promise<ClassStudentsState> {
+  const actor = await requireActor({ roles: [...STAFF] });
+  try {
+    const r = await moveToClass(repo, actor, { fromClassId: str(classId, 191), toClassId: str(toClassId, 191), studentId: str(studentId, 191) });
+    refresh(classId); refresh(toClassId);
+    return r.withdrawn > 0
+      ? { message: "Moved to {cls}. {n} open assignment(s) from this class no longer show in their My Work (answers are kept).", withdrawn: r.withdrawn, className: r.className }
+      : { message: "Moved to {cls}.", className: r.className };
   } catch (e) { if (known(e)) return { error: (e as Error).message }; throw e; }
 }

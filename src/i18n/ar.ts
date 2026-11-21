@@ -7734,4 +7734,12 @@ export const ar: Record<UiString, string> = {
   "Speaking and Listening": "التحدث والاستماع",
   "Biggest caches now": "أكبر الذاكرات المؤقتة الآن",
   "Entries kept in memory by each cache (they are emptied when not used). A cache that keeps growing is what to look at before a restart.": "عدد العناصر المحفوظة في الذاكرة لكل ذاكرة مؤقتة (تُفرَّغ عند عدم الاستخدام). الذاكرة التي تكبر باستمرار هي ما يجب النظر إليه قبل إعادة التشغيل.",
+  "Open class page": "فتح صفحة الفصل",
+  "Move {name} to": "نقل {name} إلى",
+  "Move {name} from {from} to {to}? Their account, answers and levels stay.": "نقل {name} من {from} إلى {to}؟ يبقى حسابه وإجاباته ومستوياته كما هي.",
+  "Fix a name, move a student to another class, or take them out": "تصحيح اسم، أو نقل طالب إلى فصل آخر، أو إخراجه من الفصل",
+  "Moved to {cls}.": "نُقل إلى {cls}.",
+  "Moved to {cls}. {n} open assignment(s) from this class no longer show in their My Work (answers are kept).": "نُقل إلى {cls}. {n} من مهام هذا الفصل المفتوحة لم تعد تظهر في «أعمالي» (الإجابات محفوظة).",
+  "Moving a student to a class of another grade changes their grade. Ask the school admin.": "نقل طالب إلى فصل في صف آخر يغيّر صفه الدراسي. اطلب ذلك من إدارة المدرسة.",
+  "Choose the class to move the student to.": "اختر الفصل الذي تريد نقل الطالب إليه.",
 };
