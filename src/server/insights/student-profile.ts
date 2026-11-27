@@ -212,6 +212,11 @@ export interface ProfileIntelligence {
   thetaTrend: number | null;    // ability change per week over the trajectory
 }
 
+/** The DATE-column key of a profile week: the UTC calendar day of weekStart() at 00:00 UTC (matches the rows MySQL kept). */
+export function snapshotWeekDay(ws: Date): Date {
+  return new Date(Date.UTC(ws.getUTCFullYear(), ws.getUTCMonth(), ws.getUTCDate()));
+}
+
 /** The intelligence part of one profile; also saves this week's point of the trajectory (AbilitySnapshot "PROFILE"). */
 export async function profileIntelligence(repo: Repo, studentId: string, now = new Date(), cache?: Map<string, unknown>): Promise<ProfileIntelligence | null> {
   const c = await pathContext(repo, studentId, now, cache);
@@ -233,7 +238,12 @@ export async function profileIntelligence(repo: Repo, studentId: string, now = n
   // 🐛 fix (Oct 2026): was a plain UTC-Monday week — the platform's real week is Sunday 00:00 Riyadh time
   // (student/weekly.ts#weekStart, same convention family-week.ts/ReadRise use), so this weekly snapshot could
   // land in a different week than every other "this week" report for the same student around the boundary.
-  const week = weekStart(now);
+  // 🐛 fix (round 18, Nov 2026): takenOn is a DATE column. weekStart() is Sunday 00:00 Riyadh = Saturday 21:00 UTC,
+  // MySQL saved only the date (Saturday) but the upsert looked for "Saturday 21:00" — never found, so every profile
+  // after the first one of the week tried to INSERT again → "Unique constraint failed AbilitySnapshot_studentId_scope_takenOn_key"
+  // in the logs and this week's point never updated. Use the same calendar day at 00:00 UTC (what MySQL already stores).
+  const ws = weekStart(now);
+  const week = snapshotWeekDay(ws);
   await repo.upsert("AbilitySnapshot", { studentId, scope: "PROFILE", takenOn: week }, { theta, mastery: mastered.length }, { theta, mastery: mastered.length }).catch(() => null);
   const snaps = (await repo.findMany("AbilitySnapshot", { studentId, scope: "PROFILE" }, { orderBy: [{ field: "takenOn", dir: "desc" }], take: 8 })).reverse();
   const trajectory = snaps.map((x) => ({ week: new Date(x.takenOn instanceof Date ? x.takenOn.toISOString() : String(x.takenOn)).toISOString().slice(0, 10), theta: Number(x.theta), mastered: Number(x.mastery ?? 0) }));
