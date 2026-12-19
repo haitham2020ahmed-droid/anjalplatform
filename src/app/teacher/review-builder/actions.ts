@@ -3,7 +3,7 @@ import { repo, requireActor } from "@/server/auth/next";
 import { ForbiddenError } from "@/server/auth/rbac";
 import { ValidationError } from "@/server/curriculum-admin";
 import {
-  changeCustomReview, customDraftQuestion, linkSentReview, unlinkSentReview, customEditQuestion, customQuestionDetail, customQuestionOptionsBulk, customReviewView, customSetChoices, customSkillChoices, customWriteQuestion, deleteCustomReviewArchive, MAX_REVIEW, reviewBankSearch, schoolTeachers, setQuestionPreview, shareCustomReview, skillQuestionPreview,
+  askedInLessonOrder, changeCustomReview, customDraftQuestion, linkSentReview, unlinkSentReview, customEditQuestion, customQuestionDetail, customQuestionOptionsBulk, customReviewView, customSetChoices, customSkillChoices, customWriteQuestion, deleteCustomReviewArchive, MAX_REVIEW, reviewBankSearch, schoolTeachers, setQuestionPreview, shareCustomReview, skillQuestionPreview,
   type CustomReviewChange, type CustomReviewView, type ReviewSetUnit, type ReviewSkillUnit, type SchoolTeacher, type WrittenQuestion,
 } from "@/server/curriculum-map/review-control";
 import type { BankFilter, BankResults, CopyEdit } from "@/server/tests/review";
@@ -103,7 +103,8 @@ export async function customReviewAssignAction(input: {
   const actor = await requireActor(TEACHER);
   return run(async () => {
     const v = await customReviewView(repo, actor, Number(input.grade), input.rev || undefined);
-    const ids = v.questions.map((q) => q.id).slice(0, v.count || v.questions.length);
+    // 📚 Dec 2026: the asked questions in the same lesson order as the Review page (askedInLessonOrder)
+    const ids = input.adaptive ? v.questions.map((q) => q.id).slice(0, v.count || v.questions.length) : askedInLessonOrder(v.questions, v.count || v.questions.length);
     if (!ids.length) throw new ValidationError("Collect some questions first.");
     const sent = await assignQuestions(repo, actor, {
       classId: input.classId, studentIds: input.studentIds, questionIds: ids, title: input.title || "Review", source: input.source,
@@ -132,7 +133,8 @@ export async function customReviewUpdateAction(input: { grade: number; assignmen
   const actor = await requireActor(TEACHER);
   return run(async () => {
     const v = await customReviewView(repo, actor, Number(input.grade), input.rev || undefined);
-    const ids = v.questions.map((q) => q.id).slice(0, v.count || v.questions.length);
+    // 📚 Dec 2026: the asked questions in the same lesson order as the Review page (askedInLessonOrder)
+    const ids = askedInLessonOrder(v.questions, v.count || v.questions.length);
     if (!ids.length) throw new ValidationError("Collect some questions first.");
     const r = await updateSentReview(repo, actor, { assignmentId: String(input.assignmentId ?? ""), questionIds: ids, title: input.title }, new Date());
     // 🔗 Dec 2026: once updated from this Review Builder, the send keeps following it automatically

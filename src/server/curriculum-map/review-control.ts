@@ -129,6 +129,18 @@ function autoDistributedOrder(rows: MapSourceQuestion[], n: number): string[] {
   return reorderBySectionCounts(rows, counts);
 }
 
+/**
+ * 📚 Dec 2026 ("خليه لما يظهر الأسئلة في review تظهر بترتيب الدروس في الصفحة"): the questions students are asked
+ * (the first `count`), put in the SAME order as the section rows on the Review page — every asked question of the
+ * first row, then of the second row, and so on. The stored list can hold a row's asked questions in two places
+ * (e.g. after more questions were collected, or a section removed, the total pulls in spares of earlier rows), so
+ * sending `slice(0, count)` as it is could jump back and forth between lessons.
+ */
+export function askedInLessonOrder(rows: MapSourceQuestion[], count: number): string[] {
+  const taken = new Set(rows.slice(0, Math.max(0, count)).map((r) => r.id));
+  return sectionGroups(rows).flatMap((g) => g.ids.filter((id) => taken.has(id)));
+}
+
 /** For the on-screen collapsed section panel: each section's label, how many are available, and how many of the
  * first `count` (the teacher's current "Number of questions") actually come from it. */
 function sectionBreakdown(rows: MapSourceQuestion[], count: number): { label: string; available: number; take: number }[] {
@@ -652,7 +664,7 @@ export async function reviewAssign(repo: Repo, actor: Actor, code: string, input
   const node = await reviewPlace(repo, actor.schoolId!, code);
   const st = await stateOf(repo, actor, node);
   if (!st.questionIds.length) throw new ValidationError("Your Review has no questions: add some first.");
-  const ids = input.adaptive ? st.questionIds : st.questionIds.slice(0, st.count);
+  const ids = input.adaptive ? st.questionIds : askedInLessonOrder(await describePicks(repo, actor, st.questionIds, MAX_REVIEW), st.count);
   if (!ids.length) throw new ValidationError("Your Review has no questions: add some first.");
   const title = (input.title || `${node.unitTitle} · ${node.heading} · ${node.categoryLabel.replace(/^\d+-\s*/, "")}`).slice(0, 150);
   return assignQuestions(repo, actor, {
@@ -676,7 +688,7 @@ export async function reviewUpdateSent(repo: Repo, actor: Actor, code: string, a
   const node = await reviewPlace(repo, actor.schoolId!, code);
   const st = await stateOf(repo, actor, node);
   if (!st.questionIds.length) throw new ValidationError("Your Review has no questions: add some first.");
-  const ids = st.questionIds.slice(0, st.count);
+  const ids = askedInLessonOrder(await describePicks(repo, actor, st.questionIds, MAX_REVIEW), st.count);
   if (!ids.length) throw new ValidationError("Your Review has no questions: add some first.");
   const title = input.title ? input.title.slice(0, 150) : undefined;
   return updateSentReview(repo, actor, { assignmentId, questionIds: ids, title }, now);
@@ -728,7 +740,7 @@ async function writeCustom(repo: Repo, actor: Actor, grade: number, st: CustomSt
   else await repo.create("TeacherReviewSet", { schoolId: actor.schoolId!, teacherUserId: actor.userId, code, createdAt: now, ...data });
   // 🔗 Dec 2026 ("لما اعدل يعمل update تلقائي على اللينك مع الطلاب"): every save also updates the Reviews already
   // sent to students from this Review Builder (see syncSentReviews below).
-  await syncSentReviews(repo, actor, code, ids.slice(0, data.count), now);
+  await syncSentReviews(repo, actor, code, ids, data.count, now);
 }
 
 /* =========================================================================================================
@@ -784,9 +796,12 @@ async function liveLinkedSends(repo: Repo, actor: Actor, reviewCode: string, now
   return live;
 }
 
-async function syncSentReviews(repo: Repo, actor: Actor, reviewCode: string, askedIds: string[], now: Date): Promise<void> {
-  if (!askedIds.length) return;
+async function syncSentReviews(repo: Repo, actor: Actor, reviewCode: string, allIds: string[], count: number, now: Date): Promise<void> {
+  if (!allIds.length || !count) return;
   const sends = await liveLinkedSends(repo, actor, reviewCode, now);
+  if (!sends.length) return;
+  // 📚 in the same lesson order as the Review page (see askedInLessonOrder)
+  const askedIds = askedInLessonOrder(await describePicks(repo, actor, allIds, MAX_REVIEW), count);
   for (const a of sends) {
     try {
       await updateSentReview(repo, actor, { assignmentId: s(a.id), questionIds: askedIds.slice(0, 2000) }, now);

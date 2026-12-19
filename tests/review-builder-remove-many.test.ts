@@ -14,7 +14,7 @@ import type { Actor } from "../src/server/auth/rbac";
 import { parseCurriculumMap } from "../src/server/curriculum-map/source";
 import { seedCurriculumMap } from "../src/server/curriculum-map/seed";
 import { clearMapCache } from "../src/server/curriculum-map/questions";
-import { changeCustomReview, customReviewView, linkSentReview, myReviews, unlinkSentReview } from "../src/server/curriculum-map/review-control";
+import { askedInLessonOrder, changeCustomReview, customReviewView, linkSentReview, myReviews, unlinkSentReview } from "../src/server/curriculum-map/review-control";
 import { assignQuestions } from "../src/server/teacher/assign";
 import { UI_STRINGS } from "../src/i18n/en";
 import { ar } from "../src/i18n/ar";
@@ -114,5 +114,35 @@ describe("🗑 Review Builder: remove several sections at once", () => {
     v = await changeCustomReview(repo, A, 4, { op: "count", count: 1 });
     assert.equal(await qCount(), before);
     assert.deepEqual(v.linkedSends, []);
+  });
+
+  test("📚 students get the questions in the same lesson order as the Review page", async () => {
+    const tA = (await repo.findUnique("Teacher", { userId: A.userId }))!;
+    const classId = s((await repo.findMany("ClassTeacher", { teacherId: tA.id }))[0].classId);
+    // rebuild a Review with 3+ rows, ask 1 per row, then collect more: the total pulls in spares of earlier rows,
+    // so the stored list asks row A, B, C, then A again
+    let v = await customReviewView(repo, A, 4);
+    for (const id of skills) { try { v = await changeCustomReview(repo, A, 4, { op: "addSkillCount", skillId: id, count: 3 }); } catch { /* already in */ } }
+    v = await changeCustomReview(repo, A, 4, { op: "sectionCounts", counts: Object.fromEntries(v.sections.map((x) => [x.label, 1])) });
+    v = await changeCustomReview(repo, A, 4, { op: "count", count: v.count }).catch(() => v);
+    const rowOf = new Map<string, number>();
+    v.sections.forEach((sec, i) => { for (const q of v.questions) if (!rowOf.has(q.id) && `${q.section}`.length && (sec.label === q.section || sec.label.startsWith(q.section))) rowOf.set(q.id, i); });
+    const order = askedInLessonOrder(v.questions, Math.min(v.questions.length, v.count + 2));
+    // grouped: once a row is left, it never comes back
+    const seen: number[] = [];
+    for (const id of order) { const r = rowOf.get(id); if (r === undefined) continue; if (seen.at(-1) !== r) { assert.ok(!seen.includes(r), "a lesson never comes back later"); seen.push(r); } }
+    assert.deepEqual(seen, [...seen].sort((a, b) => a - b), "rows in page order");
+
+    const sent = await assignQuestions(repo, A, { classId, questionIds: order, title: "Order check", exactTitle: true, source: "CURRICULUM", test: true, testCap: 10000 });
+    const aid = s((await repo.findUnique("Assignment", { id: sent.assignmentId }))!.assessmentId);
+    const stored = (await repo.findMany("AssessmentQuestion", { assessmentId: aid })).sort((x, y) => Number(x.order) - Number(y.order)).map((x) => s(x.questionId));
+    assert.deepEqual(stored, order, "the student order is the lesson order");
+  });
+
+  test("📚 askedInLessonOrder: a row's questions are kept together, rows in page order, spares left out", () => {
+    const r = (id: string, section: string) => ({ id, section, level: "ON" } as unknown as Parameters<typeof askedInLessonOrder>[0][number]);
+    const rows = [r("a1", "Set A · Meeting"), r("b1", "Set B · Meeting"), r("c1", "Set C · Meeting"), r("a2", "Set A · Meeting"), r("b2", "Set B · Meeting"), r("a3", "Set A · Meeting")];
+    assert.deepEqual(askedInLessonOrder(rows, 5), ["a1", "a2", "b1", "b2", "c1"]);
+    assert.deepEqual(askedInLessonOrder(rows, 3), ["a1", "b1", "c1"]);
   });
 });
