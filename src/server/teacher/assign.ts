@@ -968,7 +968,35 @@ export async function convertReviewToAdaptive(repo: Repo, actor: Actor, input: C
   return { converted: true, questions };
 }
 
-export interface SentReviewSummary { assignmentId: string; title: string; createdAt: string; dueAt: string | null; questions: number; students: number; isAdaptive: boolean }
+export interface SentReviewSummary { assignmentId: string; title: string; createdAt: string; dueAt: string | null; questions: number; students: number; isAdaptive: boolean;
+  /** 🎯 Adaptive only: the goal of correct answers (null = every question of the Review) */
+  goal?: number | null }
+
+/**
+ * 🎯 Dec 2026 (owner: "عايز أعدل ٥٠ اللي فوق — الطالب يحل كل أسئلة الـ Review"): change the goal of an already-sent
+ * ADAPTIVE Review in place. `targetCorrect` null = every question of the Review (no goal): each student answers the
+ * whole pool, still moving Below ↔ On ↔ Above. A number (5–50) = finish at that many correct answers (as before; such
+ * a set also ends at 50 counted answers). Answers already given are kept and still count. A student whose
+ * work is already Completed stays Completed (finished work is never moved back — refreshQuestionSets' C-1 rule).
+ */
+export async function setSentReviewGoal(repo: Repo, actor: Actor, input: { assignmentId: string; targetCorrect: number | null }, now = new Date()): Promise<{ goal: number | null; questions: number }> {
+  assertCan(actor, "assignments:create");
+  const a = await repo.findUnique("Assignment", { id: input.assignmentId });
+  if (!a || a.deletedAt) throw new ForbiddenError("Assignment not found.");
+  if (a.target !== "ASSESSMENT" || !a.assessmentId) throw new ValidationError("Only a sent Review can be changed this way.");
+  await assertClassAccess(repo, actor, s(a.classId));
+  const set = await repo.findUnique("Assessment", { id: a.assessmentId });
+  if (!set || !set.isAdaptive) throw new ValidationError("This Review is Fixed: students already answer every question of it.");
+  const questions = await repo.count("AssessmentQuestion", { assessmentId: a.assessmentId });
+  const goal = input.targetCorrect === null || input.targetCorrect === undefined ? null : Math.max(5, Math.min(50, Math.round(Number(input.targetCorrect)) || 20));
+  await repo.transaction(async (tx) => {
+    await tx.updateMany("Assessment", { id: a.assessmentId }, { targetCorrect: goal, maxQuestions: goal ? GOAL_SAFETY_CAP : Math.max(1, questions) });
+    await audit(tx, { actorId: actor.userId, action: "assignment.set_review_goal", entityType: "Assignment", entityId: input.assignmentId, before: { targetCorrect: set.targetCorrect ?? null, maxQuestions: set.maxQuestions ?? null }, after: { targetCorrect: goal, maxQuestions: goal ? GOAL_SAFETY_CAP : questions }, at: now });
+  });
+  const fresh = await repo.findUnique("Assignment", { id: input.assignmentId });
+  if (fresh) await refreshQuestionSets(repo, [fresh], null, now);
+  return { goal, questions };
+}
 
 /**
  * 🆕 feature (Oct 2026): question-set Reviews this teacher already sent to a class (Assignment.target ASSESSMENT,
@@ -992,12 +1020,14 @@ export async function sentReviewAssignmentsForClass(repo: Repo, actor: Actor, cl
     repo.findMany("AssessmentQuestion", { assessmentId: { in: assessmentIds } }, { select: ["assessmentId"] }),
     repo.findMany("AssignmentStudent", { assignmentId: { in: rows.map((r) => s(r.id)) } }, { select: ["assignmentId"] }),
     // 🆕 feature (Oct 2026): so the UI can offer "Convert to Adaptive" only for a Review that is still Fixed
-    repo.findMany("Assessment", { id: { in: assessmentIds } }, { select: ["id", "isAdaptive"] }),
+    repo.findMany("Assessment", { id: { in: assessmentIds } }, { select: ["id", "isAdaptive", "targetCorrect"] }),
   ]);
   const qCount = new Map<string, number>(); for (const x of qRows) qCount.set(s(x.assessmentId), (qCount.get(s(x.assessmentId)) ?? 0) + 1);
   const sCount = new Map<string, number>(); for (const x of sRows) sCount.set(s(x.assignmentId), (sCount.get(s(x.assignmentId)) ?? 0) + 1);
   const adaptiveOf = new Map(sets.map((x) => [s(x.id), Boolean(x.isAdaptive)]));
+  const goalOf = new Map(sets.map((x) => [s(x.id), Number(x.targetCorrect) > 0 ? Number(x.targetCorrect) : null]));
   return rows.map((r) => ({
+    goal: goalOf.get(s(r.assessmentId)) ?? null,
     assignmentId: s(r.id), title: s(r.title), createdAt: d(r.createdAt)!.toISOString(), dueAt: d(r.dueAt)?.toISOString() ?? null,
     questions: qCount.get(s(r.assessmentId)) ?? 0, students: sCount.get(s(r.id)) ?? 0, isAdaptive: adaptiveOf.get(s(r.assessmentId)) ?? false,
   })).sort((x, y) => y.createdAt.localeCompare(x.createdAt));

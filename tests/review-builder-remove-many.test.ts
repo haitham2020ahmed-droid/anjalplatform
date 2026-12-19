@@ -15,7 +15,7 @@ import { parseCurriculumMap } from "../src/server/curriculum-map/source";
 import { seedCurriculumMap } from "../src/server/curriculum-map/seed";
 import { clearMapCache } from "../src/server/curriculum-map/questions";
 import { askedInLessonOrder, changeCustomReview, customReviewView, linkSentReview, myReviews, unlinkSentReview } from "../src/server/curriculum-map/review-control";
-import { assignQuestions } from "../src/server/teacher/assign";
+import { assignQuestions, sentReviewAssignmentsForClass, setSentReviewGoal } from "../src/server/teacher/assign";
 import { UI_STRINGS } from "../src/i18n/en";
 import { ar } from "../src/i18n/ar";
 
@@ -144,5 +144,27 @@ describe("🗑 Review Builder: remove several sections at once", () => {
     const rows = [r("a1", "Set A · Meeting"), r("b1", "Set B · Meeting"), r("c1", "Set C · Meeting"), r("a2", "Set A · Meeting"), r("b2", "Set B · Meeting"), r("a3", "Set A · Meeting")];
     assert.deepEqual(askedInLessonOrder(rows, 5), ["a1", "a2", "b1", "b2", "c1"]);
     assert.deepEqual(askedInLessonOrder(rows, 3), ["a1", "b1", "c1"]);
+  });
+
+  test("🎯 a sent Adaptive Review: its goal \"50 correct\" becomes every question (and back to a number)", async () => {
+    const v = await customReviewView(repo, A, 4);
+    const tA = (await repo.findUnique("Teacher", { userId: A.userId }))!;
+    const classId = s((await repo.findMany("ClassTeacher", { teacherId: tA.id }))[0].classId);
+    const pool = v.questions.map((q) => q.id);
+    const sent = await assignQuestions(repo, A, { classId, questionIds: pool, title: "Adaptive Review", exactTitle: true, source: "CURRICULUM", adaptive: { maxQuestions: pool.length, targetCorrect: 50 } });
+    const setOf = async () => repo.findUnique("Assessment", { id: s((await repo.findUnique("Assignment", { id: sent.assignmentId }))!.assessmentId) });
+    assert.equal(Number((await setOf())!.targetCorrect), 50);
+    assert.equal((await sentReviewAssignmentsForClass(repo, A, classId)).find((x) => x.assignmentId === sent.assignmentId)?.goal, 50);
+    const r = await setSentReviewGoal(repo, A, { assignmentId: sent.assignmentId, targetCorrect: null });
+    assert.equal(r.goal, null);
+    const st = (await setOf())!;
+    assert.equal(st.targetCorrect ?? null, null);
+    assert.equal(Number(st.maxQuestions), pool.length, "every question of the pool");
+    assert.equal((await sentReviewAssignmentsForClass(repo, A, classId)).find((x) => x.assignmentId === sent.assignmentId)?.goal, null);
+    await setSentReviewGoal(repo, A, { assignmentId: sent.assignmentId, targetCorrect: 30 });
+    assert.equal(Number((await setOf())!.targetCorrect), 30);
+    // a Fixed send is refused (its students already answer every question)
+    const fixed = await assignQuestions(repo, A, { classId, questionIds: pool.slice(0, 2), title: "Fixed", exactTitle: true, source: "CURRICULUM", test: true, testCap: 10000 });
+    await assert.rejects(setSentReviewGoal(repo, A, { assignmentId: fixed.assignmentId, targetCorrect: null }), /Fixed/);
   });
 });

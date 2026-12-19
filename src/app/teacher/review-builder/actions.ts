@@ -7,7 +7,7 @@ import {
   type CustomReviewChange, type CustomReviewView, type ReviewSetUnit, type ReviewSkillUnit, type SchoolTeacher, type WrittenQuestion,
 } from "@/server/curriculum-map/review-control";
 import type { BankFilter, BankResults, CopyEdit } from "@/server/tests/review";
-import { assignQuestions, convertReviewToAdaptive, sentReviewAssignmentsForClass, updateSentReview, type ConvertReviewToAdaptiveResult, type SentReviewSummary, type UpdateSentReviewResult } from "@/server/teacher/assign";
+import { assignQuestions, convertReviewToAdaptive, sentReviewAssignmentsForClass, setSentReviewGoal, updateSentReview, type ConvertReviewToAdaptiveResult, type SentReviewSummary, type UpdateSentReviewResult } from "@/server/teacher/assign";
 
 type Out<T> = { ok: true; value: T } | { ok: false; message: string };
 const known = (e: unknown) => e instanceof ValidationError || e instanceof ForbiddenError;
@@ -157,4 +157,10 @@ export async function customReviewUnlinkAction(input: { grade: number; assignmen
 export async function convertReviewToAdaptiveAction(assignmentId: string, input?: { maxQuestions?: number; targetCorrect?: number }): Promise<Out<ConvertReviewToAdaptiveResult>> {
   const actor = await requireActor(TEACHER);
   return run(() => convertReviewToAdaptive(repo, actor, { assignmentId: String(assignmentId ?? ""), maxQuestions: input?.maxQuestions, targetCorrect: input?.targetCorrect }, new Date()));
+}
+
+/** 🎯 Change the goal of an already-sent Adaptive Review: null = students answer every question of it. */
+export async function setSentReviewGoalAction(assignmentId: string, targetCorrect: number | null): Promise<Out<{ goal: number | null; questions: number }>> {
+  const actor = await requireActor(TEACHER);
+  return run(() => setSentReviewGoal(repo, actor, { assignmentId: String(assignmentId ?? ""), targetCorrect: targetCorrect === null ? null : Number(targetCorrect) }, new Date()));
 }

@@ -8,7 +8,7 @@ import type { MapSourceQuestion } from "@/server/tests/map-source";
 import type { SkillFamily } from "@/server/teacher/home";
 import {
   customBankAction, customDeleteArchiveAction, customDetailAction, customDraftAction, customEditAction, customOptionsBulkAction, customReviewAssignAction, customReviewChangeAction,
-  convertReviewToAdaptiveAction, customReviewAction, customReviewUnlinkAction, customReviewUpdateAction, customSetChoicesAction, customShareAction, customSkillChoicesAction, customWriteAction, schoolTeachersAction, sentReviewsForClassAction, setPreviewAction, skillPreviewAction,
+  convertReviewToAdaptiveAction, customReviewAction, setSentReviewGoalAction, customReviewUnlinkAction, customReviewUpdateAction, customSetChoicesAction, customShareAction, customSkillChoicesAction, customWriteAction, schoolTeachersAction, sentReviewsForClassAction, setPreviewAction, skillPreviewAction,
 } from "@/app/teacher/review-builder/actions";
 import type { SentReviewSummary } from "@/server/teacher/assign";
 // 🔎 the SAME cross-grade "Find a skill and assign it" search the teacher already knows from the Teacher Home page
@@ -112,6 +112,8 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
   const [classId, setClassId] = useState(roster[0]?.id ?? "");
   const [mode, setMode] = useState<"FIXED" | "ADAPTIVE">("FIXED");
   const [target, setTarget] = useState("20");
+  // 🎯 Dec 2026 ("الطالب يحل كل أسئلة الـ Review"): Adaptive goal — every question of the Review (default) or N correct
+  const [goalAll, setGoalAll] = useState(true);
   const [shuffleOrder, setShuffleOrder] = useState(false);
   const [source, setSource] = useState<AssignSource | "">("");
   const [title, setTitle] = useState("Review");
@@ -966,7 +968,7 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
               }
               const r = await customReviewAssignAction({
                 grade, classId, source, title, rev,
-                adaptive: mode === "ADAPTIVE" ? { maxQuestions: Math.max(v.count, 20), targetCorrect: Math.max(5, Math.min(50, Number(target) || 20)) } : null,
+                adaptive: mode === "ADAPTIVE" ? (goalAll ? { maxQuestions: Math.max(1, v.count), targetCorrect: null } : { maxQuestions: Math.max(v.count, 20), targetCorrect: Math.max(5, Math.min(50, Number(target) || 20)) }) : null,
                 shuffle: mode === "FIXED" ? shuffleOrder : false,
               });
               setAssignMsg(r.ok ? { ok: true, text: t("Assigned ✓ ({n} students)", { n: r.value.students }) } : { ok: false, text: r.message });
@@ -997,6 +999,33 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
                     {t("Saves this question set into that same Assignment — students who already started keep their answers; any question someone already answered is kept exactly as it was.")}
                   </span>
                 )}
+                {/* 🎯 a sent ADAPTIVE Review: change its goal in place (e.g. "1 / 50 correct" → every question) */}
+                {updateTarget && (() => {
+                  const sr = sentReviews.find((x) => x.assignmentId === updateTarget);
+                  if (!sr?.isAdaptive) return null;
+                  return (
+                    <div className="mt-2 rounded-xl bg-sky-50 p-3 font-normal text-sky-950 ring-1 ring-sky-200">
+                      <p className="font-semibold">🎯 {t("Goal of this sent Review now:")} {sr.goal ? t("{n} correct answers", { n: sr.goal }) : t("every question")}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <button type="button" className="rounded-full bg-sky-700 px-3 py-1 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || sr.goal === null || sr.goal === undefined}
+                          onClick={() => go(async () => {
+                            const r = await setSentReviewGoalAction(sr.assignmentId, null);
+                            setAssignMsg(r.ok ? { ok: true, text: t("Saved ✓ — students now answer every question ({n}). Answers already given still count.", { n: r.value.questions }) } : { ok: false, text: r.message });
+                            if (r.ok) sentReviewsForClassAction(classId).then((rr) => { if (rr.ok) setSentReviews(rr.value); });
+                          })}>{t("Students answer every question")}</button>
+                        <span className="text-xs">{t("or")}</span>
+                        <input type="number" min={5} max={50} value={target} onChange={(e) => setTarget(e.target.value)} className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
+                        <button type="button" className="rounded-full px-3 py-1 text-sm font-semibold text-sky-800 ring-1 ring-sky-300 disabled:opacity-50" disabled={busy}
+                          onClick={() => go(async () => {
+                            const r = await setSentReviewGoalAction(sr.assignmentId, Math.max(5, Math.min(50, Number(target) || 20)));
+                            setAssignMsg(r.ok ? { ok: true, text: t("Saved ✓ — goal: {n} correct answers.", { n: r.value.goal ?? 0 }) } : { ok: false, text: r.message });
+                            if (r.ok) sentReviewsForClassAction(classId).then((rr) => { if (rr.ok) setSentReviews(rr.value); });
+                          })}>{t("Set as the goal")}</button>
+                      </div>
+                      <p className="mt-1 text-xs text-sky-800">{t("A student who already finished stays finished.")}</p>
+                    </div>
+                  );
+                })()}
                 {updateTarget && sentReviews.find((sr) => sr.assignmentId === updateTarget)?.isAdaptive === false && (
                   <label className="mt-2 flex items-center gap-1.5 font-normal">
                     <input type="checkbox" checked={convertToAdaptive} onChange={(e) => setConvertToAdaptive(e.target.checked)} />
@@ -1024,9 +1053,12 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
                 </label>
               )}
               {mode === "ADAPTIVE" && (
-                <label className="flex flex-col text-sm font-semibold text-slate-700">{t("Target correct answers")}
-                  <input type="number" min={5} max={50} value={target} onChange={(e) => setTarget(e.target.value)} className={`${field} w-28`} />
-                </label>
+                <fieldset className="flex flex-col gap-1 text-sm font-semibold text-slate-700">
+                  <span>{t("Students finish when")}</span>
+                  <label className="flex items-center gap-1.5 font-normal"><input type="radio" name="goal" checked={goalAll} onChange={() => setGoalAll(true)} /> {t("they answered every question of the Review ({n})", { n: v.count })}</label>
+                  <label className="flex items-center gap-1.5 font-normal"><input type="radio" name="goal" checked={!goalAll} onChange={() => setGoalAll(false)} /> {t("they reach")}
+                    <input type="number" min={5} max={50} value={target} disabled={goalAll} onChange={(e) => setTarget(e.target.value)} className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm disabled:opacity-50" /> {t("correct answers")}</label>
+                </fieldset>
               )}
               <SourceSelect t={t} value={source} onChange={setSource} />
             </>)}
