@@ -7749,6 +7749,8 @@ export const ar: Record<UiString, string> = {
   "Yes, remove": "نعم، احذف",
   "Remove?": "حذف؟",
   "Select {section}": "اختيار {section}",
+  "Updated ✓ — the sent Review now has exactly {n} questions ({added} added, {removed} removed). Answers already given are kept.": "تم التحديث ✓ — المراجعة المرسلة فيها الآن {n} سؤال بالضبط ({added} أُضيف، {removed} حُذف). الإجابات السابقة محفوظة.",
+  "Makes that same Assignment exactly this question list (same link for students). Answers already given are kept and still count when the question is in the list.": "يجعل نفس المهمة بنفس قائمة الأسئلة هذه بالضبط (نفس الرابط للطلاب). الإجابات السابقة محفوظة، وتُحسب إذا كان السؤال في القائمة.",
   "Students finish when": "ينهي الطلاب عندما",
   "they answered every question of the Review ({n})": "يجيبون عن كل أسئلة المراجعة ({n})",
   "they reach": "يصلون إلى",

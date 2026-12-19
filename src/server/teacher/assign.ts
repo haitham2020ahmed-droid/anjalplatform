@@ -759,6 +759,11 @@ export interface UpdateSentReviewInput {
   /** the Review's title, used EXACTLY (never "(N questions)" appended), same convention as reviewAssign /
    * customReviewAssignAction's `exactTitle: true`. undefined = leave the title as it is. */
   title?: string;
+  /** 🎯 Dec 2026 (owner: "اللينكات اللي في الـ Newsletter فيها نفس الـ ١٤٠ سؤال"): make the sent set EXACTLY
+   * `questionIds` — questions students already answered leave it too when they are not in the list. Their answers
+   * are never deleted (QuestionAttempt rows stay; reports keep them); an answered question that IS in the list still
+   * counts. false (default) = the old rule: an answered question is never removed. */
+  exact?: boolean;
   /** undefined = leave as it is; null clears it */
   note?: string | null;
   dueAt?: Date | null;
@@ -774,6 +779,8 @@ export interface UpdateSentReviewResult {
   lockedKept: number;
   /** of the questions the teacher's desired list dropped, how many were locked and so were kept anyway */
   protectedFromRemoval: number;
+  /** exact only: answered questions that left the set (their answers are kept) */
+  answeredRemoved?: number;
   /** AssignmentStudent rows (NOT_STARTED or IN_PROGRESS) whose bookkeeping was refreshed for the new set */
   studentsAffected: number;
   /** the live set's size after the edit */
@@ -821,7 +828,10 @@ export async function updateSentReview(repo: Repo, actor: Actor, input: UpdateSe
   // "answered by anyone assigned to THIS assignment" — the core safety check; independent of any one student's
   // own status, so a question a now-COMPLETED student answered stays locked for everybody else too
   const attempts = sessionIds.length ? await repo.findMany("QuestionAttempt", { sessionId: { in: sessionIds } }, { select: ["questionId"] }) : [];
-  const lockedIds = new Set([...new Set(attempts.map((x) => s(x.questionId)))].filter((id) => existingIds.has(id)));
+  const answeredIds = new Set([...new Set(attempts.map((x) => s(x.questionId)))].filter((id) => existingIds.has(id)));
+  // exact: nothing is locked — the whole set is rebuilt in the teacher's order (answers themselves are untouched)
+  const lockedIds = input.exact ? new Set<string>() : answeredIds;
+  const answeredRemoved = input.exact ? [...answeredIds].filter((id) => !(input.questionIds ?? []).map(s).includes(id)).length : 0;
 
   const lockedRows = existing.filter((r) => lockedIds.has(s(r.questionId)));
   const oldFreeRows = existing.filter((r) => !lockedIds.has(s(r.questionId)));
@@ -890,7 +900,7 @@ export async function updateSentReview(repo: Repo, actor: Actor, input: UpdateSe
   const fresh = await repo.findUnique("Assignment", { id: input.assignmentId });
   if (fresh) await refreshQuestionSets(repo, [fresh], null, now);
 
-  return { added: newFreeIds.length, removed: removedIds.length, lockedKept: lockedRows.length, protectedFromRemoval, studentsAffected, questions: lockedRows.length + desiredFreeIds.length };
+  return { added: newFreeIds.length, removed: removedIds.length, lockedKept: lockedRows.length, protectedFromRemoval, answeredRemoved, studentsAffected, questions: lockedRows.length + desiredFreeIds.length };
 }
 
 export interface ConvertReviewToAdaptiveInput {

@@ -811,7 +811,8 @@ async function syncSentReviews(repo: Repo, actor: Actor, reviewCode: string, all
   const askedIds = askedInLessonOrder(await describePicks(repo, actor, allIds, MAX_REVIEW), count);
   for (const a of sends) {
     try {
-      await updateSentReview(repo, actor, { assignmentId: s(a.id), questionIds: askedIds.slice(0, 2000) }, now);
+      // 🎯 exact: the sent Review stays the same list as the Review Builder (answers are never deleted)
+      await updateSentReview(repo, actor, { assignmentId: s(a.id), questionIds: askedIds.slice(0, 2000), exact: true }, now);
     } catch (e) {
       // a send this teacher can no longer change (class moved to another teacher, …): stop following it, never
       // fail the teacher's own save because of it

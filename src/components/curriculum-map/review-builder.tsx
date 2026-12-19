@@ -953,7 +953,9 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
               if (updateTarget) {
                 const r = await customReviewUpdateAction({ grade, assignmentId: updateTarget, title, rev });
                 let text = r.ok
-                  ? t("Updated ✓ ({added} added, {removed} removed, {locked} kept — not changed because students already answered them)", { added: r.value.added, removed: r.value.removed, locked: r.value.lockedKept })
+                  ? (r.value.lockedKept === 0
+                    ? t("Updated ✓ — the sent Review now has exactly {n} questions ({added} added, {removed} removed). Answers already given are kept.", { n: r.value.questions, added: r.value.added, removed: r.value.removed })
+                    : t("Updated ✓ ({added} added, {removed} removed, {locked} kept — not changed because students already answered them)", { added: r.value.added, removed: r.value.removed, locked: r.value.lockedKept }))
                   : r.message;
                 let ok = r.ok;
                 if (r.ok && convertToAdaptive) {
@@ -996,7 +998,7 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
                 )}
                 {updateTarget && (
                   <span className="mt-1 text-xs font-normal text-slate-500">
-                    {t("Saves this question set into that same Assignment — students who already started keep their answers; any question someone already answered is kept exactly as it was.")}
+                    {t("Makes that same Assignment exactly this question list (same link for students). Answers already given are kept and still count when the question is in the list.")}
                   </span>
                 )}
                 {/* 🎯 a sent ADAPTIVE Review: change its goal in place (e.g. "1 / 50 correct" → every question) */}

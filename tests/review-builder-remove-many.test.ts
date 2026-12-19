@@ -15,7 +15,8 @@ import { parseCurriculumMap } from "../src/server/curriculum-map/source";
 import { seedCurriculumMap } from "../src/server/curriculum-map/seed";
 import { clearMapCache } from "../src/server/curriculum-map/questions";
 import { askedInLessonOrder, changeCustomReview, customReviewView, linkSentReview, myReviews, unlinkSentReview } from "../src/server/curriculum-map/review-control";
-import { assignQuestions, sentReviewAssignmentsForClass, setSentReviewGoal } from "../src/server/teacher/assign";
+import { assignQuestions, sentReviewAssignmentsForClass, setSentReviewGoal, updateSentReview } from "../src/server/teacher/assign";
+import { startQuiz, submitQuizAnswer } from "../src/server/practice/session";
 import { UI_STRINGS } from "../src/i18n/en";
 import { ar } from "../src/i18n/ar";
 
@@ -166,5 +167,29 @@ describe("🗑 Review Builder: remove several sections at once", () => {
     // a Fixed send is refused (its students already answer every question)
     const fixed = await assignQuestions(repo, A, { classId, questionIds: pool.slice(0, 2), title: "Fixed", exactTitle: true, source: "CURRICULUM", test: true, testCap: 10000 });
     await assert.rejects(setSentReviewGoal(repo, A, { assignmentId: fixed.assignmentId, targetCorrect: null }), /Fixed/);
+  });
+
+  test("🎯 exact update: the sent Review becomes exactly the list, even questions a student answered leave it (answers kept)", async () => {
+    const tA = (await repo.findUnique("Teacher", { userId: A.userId }))!;
+    const classId = s((await repo.findMany("ClassTeacher", { teacherId: tA.id }))[0].classId);
+    const mcType = (await repo.findMany("QuestionType", { code: "MULTIPLE_CHOICE" }))[0];
+    const mc = (await repo.findMany("Question", { status: "PUBLISHED", typeId: mcType.id, deletedAt: null, passageId: null })).filter((q) => s(q.externalRef).startsWith("G4-")).map((q) => s(q.id)).slice(0, 6);
+    const sent = await assignQuestions(repo, A, { classId, questionIds: mc.slice(0, 4), title: "Exact", exactTitle: true, source: "CURRICULUM", test: true, testCap: 10000 });
+    const enrolled = (await repo.findMany("AssignmentStudent", { assignmentId: sent.assignmentId }))[0];
+    const stu = (await repo.findUnique("Student", { id: s(enrolled.studentId) }))!;
+    const student = await resolveActor(repo, (await repo.findUnique("User", { id: s(stu.userId) }))!);
+    const v = await startQuiz(repo, student, sent.assignmentId);
+    const first = s(v.question?.questionId);
+    await submitQuizAnswer(repo, student, { assignmentId: sent.assignmentId, questionId: first, response: "A" });
+    const setIds = async () => (await repo.findMany("AssessmentQuestion", { assessmentId: s((await repo.findUnique("Assignment", { id: sent.assignmentId }))!.assessmentId) })).sort((a, b) => Number(a.order) - Number(b.order)).map((r) => s(r.questionId));
+    const want = mc.filter((id) => id !== first).slice(0, 3);
+    // the old rule keeps the answered one
+    const safe = await updateSentReview(repo, A, { assignmentId: sent.assignmentId, questionIds: want });
+    assert.equal(safe.lockedKept, 1); assert.ok((await setIds()).includes(first));
+    // exact: exactly the list, in its order
+    const r = await updateSentReview(repo, A, { assignmentId: sent.assignmentId, questionIds: want, exact: true });
+    assert.deepEqual(await setIds(), want);
+    assert.equal(r.lockedKept, 0); assert.equal(r.answeredRemoved, 1); assert.equal(r.questions, 3);
+    assert.ok((await repo.count("QuestionAttempt", { questionId: first })) >= 1, "the student's answer is kept");
   });
 });

@@ -136,7 +136,8 @@ export async function customReviewUpdateAction(input: { grade: number; assignmen
     // 📚 Dec 2026: the asked questions in the same lesson order as the Review page (askedInLessonOrder)
     const ids = askedInLessonOrder(v.questions, v.count || v.questions.length);
     if (!ids.length) throw new ValidationError("Collect some questions first.");
-    const r = await updateSentReview(repo, actor, { assignmentId: String(input.assignmentId ?? ""), questionIds: ids, title: input.title }, new Date());
+    // 🎯 Dec 2026: the sent Review becomes exactly this Review's list (see UpdateSentReviewInput.exact)
+    const r = await updateSentReview(repo, actor, { assignmentId: String(input.assignmentId ?? ""), questionIds: ids, title: input.title, exact: true }, new Date());
     // 🔗 Dec 2026: once updated from this Review Builder, the send keeps following it automatically
     await linkSentReview(repo, actor, Number(input.grade), String(input.assignmentId ?? ""), new Date(), input.rev || undefined);
     return r;
