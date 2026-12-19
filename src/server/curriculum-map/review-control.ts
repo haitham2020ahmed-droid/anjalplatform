@@ -726,6 +726,95 @@ async function writeCustom(repo: Repo, actor: Actor, grade: number, st: CustomSt
   const row = (await repo.findMany("TeacherReviewSet", { teacherUserId: actor.userId, code }, { take: 1 }))[0];
   if (row) await repo.updateMany("TeacherReviewSet", { id: row.id }, data);
   else await repo.create("TeacherReviewSet", { schoolId: actor.schoolId!, teacherUserId: actor.userId, code, createdAt: now, ...data });
+  // 🔗 Dec 2026 ("لما اعدل يعمل update تلقائي على اللينك مع الطلاب"): every save also updates the Reviews already
+  // sent to students from this Review Builder (see syncSentReviews below).
+  await syncSentReviews(repo, actor, code, ids.slice(0, data.count), now);
+}
+
+/* =========================================================================================================
+ * 🔗 Dec 2026 ("لما عدلت على review لنك ما زال ظاهر ٥٠٠ سؤال ... خليه لما اعدل يعمل update تلقائي على لنك على
+ * مع الطلاب"): a Review Builder remembers which Assignments it was sent as (⭐ Assign, or "update a sent Review"),
+ * and every later save of the Review Builder updates those Assignments in place with updateSentReview — the same
+ * safe in-place update the teacher could already press by hand: a question any student already answered is never
+ * removed or changed. Stored without a schema change as one more TeacherReviewSet row of the teacher, code
+ * LINK.{review code}, whose `questionIds` column holds the linked ASSIGNMENT ids (never question ids). Fixed sends
+ * only — an Adaptive send draws from its own pool and is left as it is, same as the manual update.
+ * ========================================================================================================= */
+const linkCode = (reviewCode: string): string => `LINK.${reviewCode}`;
+const isLinkCode = (code: string): boolean => /^LINK\./i.test(code);
+
+async function linkRow(repo: Repo, userId: string, reviewCode: string): Promise<Row | null> {
+  return safeIfBehind("review.link", async () => (await repo.findMany("TeacherReviewSet", { teacherUserId: userId, code: linkCode(reviewCode) }, { take: 1 }))[0] ?? null, null);
+}
+
+async function writeLinks(repo: Repo, actor: Actor, reviewCode: string, assignmentIds: string[], now: Date): Promise<void> {
+  const ids = [...new Set(assignmentIds.map(s).filter(Boolean))].slice(0, 50);
+  const row = await linkRow(repo, actor.userId, reviewCode);
+  if (!ids.length) { if (row) await repo.deleteMany("TeacherReviewSet", { id: row.id }); return; }
+  if (row) await repo.updateMany("TeacherReviewSet", { id: row.id }, { questionIds: ids, updatedAt: now });
+  else await repo.create("TeacherReviewSet", { schoolId: actor.schoolId!, teacherUserId: actor.userId, code: linkCode(reviewCode), questionIds: ids, hiddenIds: [], count: 0, createdAt: now, updatedAt: now });
+}
+
+/** Remember that this whole-grade Review Builder was sent as `assignmentId`, so later saves update it too. */
+export async function linkSentReview(repo: Repo, actor: Actor, grade: number, assignmentId: string, now = new Date(), rev?: string): Promise<void> {
+  teacherOnly(actor);
+  const code = customCode(Math.trunc(Number(grade)), rev);
+  const row = await linkRow(repo, actor.userId, code);
+  await writeLinks(repo, actor, code, [...json<string[]>(row?.questionIds, []), assignmentId], now);
+}
+
+/** Stop updating one sent Review automatically (the Assignment itself is not changed). */
+export async function unlinkSentReview(repo: Repo, actor: Actor, grade: number, assignmentId: string, now = new Date(), rev?: string): Promise<void> {
+  teacherOnly(actor);
+  const code = customCode(Math.trunc(Number(grade)), rev);
+  const row = await linkRow(repo, actor.userId, code);
+  await writeLinks(repo, actor, code, json<string[]>(row?.questionIds, []).filter((id) => s(id) !== s(assignmentId)), now);
+}
+
+/** The linked sends that are still live and Fixed (deleted ones drop out of the link here). */
+async function liveLinkedSends(repo: Repo, actor: Actor, reviewCode: string, now: Date): Promise<Row[]> {
+  const row = await linkRow(repo, actor.userId, reviewCode);
+  const ids = json<string[]>(row?.questionIds, []).map(s).filter(Boolean);
+  if (!ids.length) return [];
+  const rows = await repo.findMany("Assignment", { id: { in: ids }, deletedAt: null, target: "ASSESSMENT" });
+  const sets = rows.length ? await repo.findMany("Assessment", { id: { in: rows.map((r) => s(r.assessmentId)).filter(Boolean) } }, { select: ["id", "isAdaptive"] }) : [];
+  const adaptive = new Set(sets.filter((x) => x.isAdaptive).map((x) => s(x.id)));
+  const live = rows.filter((r) => r.assessmentId && !adaptive.has(s(r.assessmentId)));
+  if (live.length !== ids.length) await writeLinks(repo, actor, reviewCode, live.map((r) => s(r.id)), now);
+  return live;
+}
+
+async function syncSentReviews(repo: Repo, actor: Actor, reviewCode: string, askedIds: string[], now: Date): Promise<void> {
+  if (!askedIds.length) return;
+  const sends = await liveLinkedSends(repo, actor, reviewCode, now);
+  for (const a of sends) {
+    try {
+      await updateSentReview(repo, actor, { assignmentId: s(a.id), questionIds: askedIds.slice(0, 2000) }, now);
+    } catch (e) {
+      // a send this teacher can no longer change (class moved to another teacher, …): stop following it, never
+      // fail the teacher's own save because of it
+      if (e instanceof ValidationError || e instanceof ForbiddenError) await unlinkSentReview(repo, actor, Number(/G(\d+)/.exec(reviewCode)?.[1] ?? 0), s(a.id), now, /\.A(.+)$/.exec(reviewCode)?.[1]).catch(() => undefined);
+      else throw e;
+    }
+  }
+}
+
+export interface LinkedSend { assignmentId: string; title: string; className: string; questions: number }
+
+/** The sends this Review Builder keeps up to date, for the screen ("updates automatically for students"). */
+async function linkedSendsView(repo: Repo, actor: Actor, reviewCode: string): Promise<LinkedSend[]> {
+  const row = await linkRow(repo, actor.userId, reviewCode);
+  const ids = json<string[]>(row?.questionIds, []).map(s).filter(Boolean);
+  if (!ids.length) return [];
+  const rows = await repo.findMany("Assignment", { id: { in: ids }, deletedAt: null }, { select: ["id", "title", "classId", "assessmentId"] });
+  if (!rows.length) return [];
+  const [classes, qRows] = await Promise.all([
+    repo.findMany("Class", { id: { in: [...new Set(rows.map((r) => s(r.classId)))] } }, { select: ["id", "name"] }),
+    repo.findMany("AssessmentQuestion", { assessmentId: { in: rows.map((r) => s(r.assessmentId)).filter(Boolean) } }, { select: ["assessmentId"] }),
+  ]);
+  const cName = new Map(classes.map((c) => [s(c.id), s(c.name)]));
+  const qn = new Map<string, number>(); for (const q of qRows) qn.set(s(q.assessmentId), (qn.get(s(q.assessmentId)) ?? 0) + 1);
+  return rows.map((r) => ({ assignmentId: s(r.id), title: s(r.title), className: cName.get(s(r.classId)) ?? "", questions: qn.get(s(r.assessmentId)) ?? 0 }));
 }
 
 export interface CustomReviewView {
@@ -737,6 +826,8 @@ export interface CustomReviewView {
   /** 📦 fix (Oct 2026, "اقدر ارجع لي القديم"): set when this view is an ARCHIVED Review (not the live, editable
    * one for this grade) — the id the UI echoes back on every change so it keeps editing/assigning THIS one. */
   rev: string | null;
+  /** 🔗 Dec 2026: the sends to students this Review Builder updates automatically on every save. */
+  linkedSends: LinkedSend[];
 }
 
 /** The teacher's whole-grade Review Builder as they have it: the questions in order, how many students answer.
@@ -751,7 +842,7 @@ export async function customReviewView(repo: Repo, actor: Actor, grade: number, 
   const rows = await withUsedBefore(repo, await describePicks(repo, actor, st.questionIds, MAX_REVIEW));
   const hiddenRows = await describePicks(repo, actor, st.hiddenIds, MAX_REVIEW);
   const owner = rows.length ? new Map((await repo.findMany("Question", { id: { in: rows.map((r) => r.id) } }, { select: ["id", "privateToId"] })).map((q) => [s(q.id), q.privateToId ? s(q.privateToId) : ""])) : new Map<string, string>();
-  return { grade: g, chosen: st.questionIds.length, count: st.count, questions: rows.map((r) => ({ ...r, own: owner.get(r.id) === actor.userId })), hidden: hiddenRows, sections: sectionBreakdown(rows, st.count), rev: rev || null };
+  return { grade: g, chosen: st.questionIds.length, count: st.count, questions: rows.map((r) => ({ ...r, own: owner.get(r.id) === actor.userId })), hidden: hiddenRows, sections: sectionBreakdown(rows, st.count), rev: rev || null, linkedSends: await linkedSendsView(repo, actor, customCode(g, rev)) };
 }
 
 export type CustomReviewChange =
@@ -804,6 +895,8 @@ export async function changeCustomReview(repo: Repo, actor: Actor, grade: number
       if (hasQuestions) {
         const archiveId = `${now.getTime().toString(36)}${randomBytes(3).toString("hex")}`;
         await repo.updateMany("TeacherReviewSet", { id: row.id }, { code: customCode(g, archiveId) });
+        // 🔗 the sends follow the saved copy they were made from; the new, empty Review Builder starts unlinked
+        await repo.updateMany("TeacherReviewSet", { teacherUserId: actor.userId, code: linkCode(liveCode) }, { code: linkCode(customCode(g, archiveId)) });
       } else {
         await repo.deleteMany("TeacherReviewSet", { id: row.id });
       }
@@ -1153,6 +1246,7 @@ export async function deleteCustomReviewArchive(repo: Repo, actor: Actor, grade:
   const id = s(rev);
   if (!id) throw new ValidationError("Nothing to delete.");
   await repo.deleteMany("TeacherReviewSet", { teacherUserId: actor.userId, code: customCode(g, id) });
+  await repo.deleteMany("TeacherReviewSet", { teacherUserId: actor.userId, code: linkCode(customCode(g, id)) });
 }
 
 export interface SchoolTeacher { id: string; name: string }
@@ -1193,7 +1287,7 @@ export async function myReviews(repo: Repo, actor: Actor): Promise<MyReviewRow[]
   if (!rows.length) return [];
   const nodes = await attachmentNodes(repo, actor.schoolId!);
   const nodeByCode = new Map(nodes.map((n) => [n.code.toUpperCase(), n]));
-  const out: MyReviewRow[] = rows.map((r) => {
+  const out: MyReviewRow[] = rows.filter((r) => !isLinkCode(s(r.code))).map((r) => {
     const code = s(r.code);
     const chosen = json<string[]>(r.questionIds, []).length;
     const base = { id: s(r.id), code, chosen, count: Number(r.count) || 0, updatedAt: dateIso(r.updatedAt) };
@@ -1237,4 +1331,5 @@ export async function deleteTeacherReview(repo: Repo, actor: Actor, id: string):
   const row = (await repo.findMany("TeacherReviewSet", { id: s(id), teacherUserId: actor.userId }, { take: 1 }))[0];
   if (!row) throw new ValidationError("That Review was not found.");
   await repo.deleteMany("TeacherReviewSet", { id: row.id });
+  await repo.deleteMany("TeacherReviewSet", { teacherUserId: actor.userId, code: linkCode(s(row.code)) });
 }

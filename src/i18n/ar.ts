@@ -7749,4 +7749,9 @@ export const ar: Record<UiString, string> = {
   "Yes, remove": "نعم، احذف",
   "Remove?": "حذف؟",
   "Select {section}": "اختيار {section}",
+  "Your changes reach the students automatically in:": "تعديلاتك تصل للطلاب تلقائيًا في:",
+  "{title} · {cls} · {n} questions": "{title} · {cls} · {n} سؤال",
+  "Stop updating": "إيقاف التحديث",
+  "A question a student already answered stays in the sent Review, so it can show a few more questions than here.": "السؤال الذي أجاب عنه طالب يبقى في المراجعة المرسلة، لذلك قد يظهر فيها عدد أسئلة أكثر قليلًا مما هنا.",
+  "Sent this Review before? Choose it here and press the button once — after that, every change you make here reaches the students automatically.": "أرسلت هذه المراجعة من قبل؟ اخترها هنا واضغط الزر مرة واحدة — بعدها كل تعديل تعمله هنا يصل للطلاب تلقائيًا.",
 };

@@ -8,7 +8,7 @@ import type { MapSourceQuestion } from "@/server/tests/map-source";
 import type { SkillFamily } from "@/server/teacher/home";
 import {
   customBankAction, customDeleteArchiveAction, customDetailAction, customDraftAction, customEditAction, customOptionsBulkAction, customReviewAssignAction, customReviewChangeAction,
-  convertReviewToAdaptiveAction, customReviewUpdateAction, customSetChoicesAction, customShareAction, customSkillChoicesAction, customWriteAction, schoolTeachersAction, sentReviewsForClassAction, setPreviewAction, skillPreviewAction,
+  convertReviewToAdaptiveAction, customReviewAction, customReviewUnlinkAction, customReviewUpdateAction, customSetChoicesAction, customShareAction, customSkillChoicesAction, customWriteAction, schoolTeachersAction, sentReviewsForClassAction, setPreviewAction, skillPreviewAction,
 } from "@/app/teacher/review-builder/actions";
 import type { SentReviewSummary } from "@/server/teacher/assign";
 // 🔎 the SAME cross-grade "Find a skill and assign it" search the teacher already knows from the Teacher Home page
@@ -371,6 +371,22 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
         </p>
       )}
       {msg && <p role={msg.ok ? "status" : "alert"} className={`rounded-xl px-4 py-2 text-sm ${msg.ok ? "bg-teal-50 text-teal-900" : "bg-red-50 text-red-800"}`}>{msg.text}</p>}
+      {/* 🔗 Dec 2026 ("لما اعدل يعمل update تلقائي على اللينك مع الطلاب"): the sends this Review keeps up to date. */}
+      {(v.linkedSends ?? []).length > 0 && (
+        <div className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-950 ring-1 ring-sky-200 print:hidden">
+          <p className="font-semibold">🔗 {t("Your changes reach the students automatically in:")}</p>
+          <ul className="mt-1 space-y-1">
+            {v.linkedSends.map((ls) => (
+              <li key={ls.assignmentId} className="flex flex-wrap items-center gap-2">
+                <span dir="auto">{t("{title} · {cls} · {n} questions", { title: ls.title, cls: ls.className, n: ls.questions })}</span>
+                <button type="button" className="rounded-full px-2 py-0.5 text-xs text-sky-800 ring-1 ring-sky-300 hover:bg-sky-100" disabled={busy}
+                  onClick={() => go(async () => { apply(await customReviewUnlinkAction({ grade, assignmentId: ls.assignmentId, rev })); })}>{t("Stop updating")}</button>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs text-sky-800">{t("A question a student already answered stays in the sent Review, so it can show a few more questions than here.")}</p>
+        </div>
+      )}
 
       {level !== "ANY" && v.sections.length > 0 && visibleSections.length === 0 && (
         <p className="rounded-xl bg-white p-4 text-sm text-slate-600 ring-1 ring-slate-200">{t("No sections of this level yet.")}</p>
@@ -940,6 +956,7 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
                 }
                 setAssignMsg({ ok, text });
                 if (r.ok) sentReviewsForClassAction(classId).then((rr) => { if (rr.ok) setSentReviews(rr.value); });
+                if (r.ok) { const fresh = await customReviewAction(grade, rev); if (fresh.ok) setV(fresh.value); }
                 return;
               }
               const r = await customReviewAssignAction({
@@ -948,6 +965,7 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
                 shuffle: mode === "FIXED" ? shuffleOrder : false,
               });
               setAssignMsg(r.ok ? { ok: true, text: t("Assigned ✓ ({n} students)", { n: r.value.students }) } : { ok: false, text: r.message });
+              if (r.ok) { const fresh = await customReviewAction(grade, rev); if (fresh.ok) setV(fresh.value); }
             });
           }}>
             <label className="flex flex-col text-sm font-semibold text-slate-700">{t("Class")}
@@ -964,6 +982,11 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
                     {sentReviews.map((sr) => <option key={sr.assignmentId} value={sr.assignmentId}>{t("Update: {title} ({n} sent, {q} questions)", { title: sr.title, n: sr.students, q: sr.questions })}</option>)}
                   </select>
                 </label>
+                {!updateTarget && sentReviews.some((sr) => !sr.isAdaptive && !(v.linkedSends ?? []).some((ls) => ls.assignmentId === sr.assignmentId)) && (
+                  <span className="mt-1 text-xs font-normal text-sky-800">
+                    🔗 {t("Sent this Review before? Choose it here and press the button once — after that, every change you make here reaches the students automatically.")}
+                  </span>
+                )}
                 {updateTarget && (
                   <span className="mt-1 text-xs font-normal text-slate-500">
                     {t("Saves this question set into that same Assignment — students who already started keep their answers; any question someone already answered is kept exactly as it was.")}

@@ -3,7 +3,7 @@ import { repo, requireActor } from "@/server/auth/next";
 import { ForbiddenError } from "@/server/auth/rbac";
 import { ValidationError } from "@/server/curriculum-admin";
 import {
-  changeCustomReview, customDraftQuestion, customEditQuestion, customQuestionDetail, customQuestionOptionsBulk, customReviewView, customSetChoices, customSkillChoices, customWriteQuestion, deleteCustomReviewArchive, MAX_REVIEW, reviewBankSearch, schoolTeachers, setQuestionPreview, shareCustomReview, skillQuestionPreview,
+  changeCustomReview, customDraftQuestion, linkSentReview, unlinkSentReview, customEditQuestion, customQuestionDetail, customQuestionOptionsBulk, customReviewView, customSetChoices, customSkillChoices, customWriteQuestion, deleteCustomReviewArchive, MAX_REVIEW, reviewBankSearch, schoolTeachers, setQuestionPreview, shareCustomReview, skillQuestionPreview,
   type CustomReviewChange, type CustomReviewView, type ReviewSetUnit, type ReviewSkillUnit, type SchoolTeacher, type WrittenQuestion,
 } from "@/server/curriculum-map/review-control";
 import type { BankFilter, BankResults, CopyEdit } from "@/server/tests/review";
@@ -105,13 +105,16 @@ export async function customReviewAssignAction(input: {
     const v = await customReviewView(repo, actor, Number(input.grade), input.rev || undefined);
     const ids = v.questions.map((q) => q.id).slice(0, v.count || v.questions.length);
     if (!ids.length) throw new ValidationError("Collect some questions first.");
-    return assignQuestions(repo, actor, {
+    const sent = await assignQuestions(repo, actor, {
       classId: input.classId, studentIds: input.studentIds, questionIds: ids, title: input.title || "Review", source: input.source,
       // 🔓 fix (Oct 2026): use the teacher's title exactly — never append "(N questions)" for students to see.
       exactTitle: true,
       // 🔓 fix (Oct 2026): Fixed no longer stops at 60 — see review-control.ts reviewAssign for the same fix.
       ...(input.adaptive ? { adaptive: input.adaptive } : { test: true, testCap: MAX_REVIEW, shuffle: Boolean(input.shuffle) }),
     });
+    // 🔗 Dec 2026: a Fixed send now follows every later change of this Review Builder automatically
+    if (!input.adaptive) await linkSentReview(repo, actor, Number(input.grade), sent.assignmentId, new Date(), input.rev || undefined);
+    return sent;
   });
 }
 /** 🆕 Reviews already sent to a class (so "⭐ Assign" can offer "update this sent Review" instead of a new one). */
@@ -131,7 +134,18 @@ export async function customReviewUpdateAction(input: { grade: number; assignmen
     const v = await customReviewView(repo, actor, Number(input.grade), input.rev || undefined);
     const ids = v.questions.map((q) => q.id).slice(0, v.count || v.questions.length);
     if (!ids.length) throw new ValidationError("Collect some questions first.");
-    return updateSentReview(repo, actor, { assignmentId: String(input.assignmentId ?? ""), questionIds: ids, title: input.title }, new Date());
+    const r = await updateSentReview(repo, actor, { assignmentId: String(input.assignmentId ?? ""), questionIds: ids, title: input.title }, new Date());
+    // 🔗 Dec 2026: once updated from this Review Builder, the send keeps following it automatically
+    await linkSentReview(repo, actor, Number(input.grade), String(input.assignmentId ?? ""), new Date(), input.rev || undefined);
+    return r;
+  });
+}
+/** 🔗 Dec 2026: stop updating one sent Review automatically from this Review Builder (the send is not changed). */
+export async function customReviewUnlinkAction(input: { grade: number; assignmentId: string; rev?: string }): Promise<Out<CustomReviewView>> {
+  const actor = await requireActor(TEACHER);
+  return run(async () => {
+    await unlinkSentReview(repo, actor, Number(input.grade), String(input.assignmentId ?? ""), new Date(), input.rev || undefined);
+    return customReviewView(repo, actor, Number(input.grade), input.rev || undefined);
   });
 }
 /**

@@ -14,7 +14,8 @@ import type { Actor } from "../src/server/auth/rbac";
 import { parseCurriculumMap } from "../src/server/curriculum-map/source";
 import { seedCurriculumMap } from "../src/server/curriculum-map/seed";
 import { clearMapCache } from "../src/server/curriculum-map/questions";
-import { changeCustomReview, customReviewView } from "../src/server/curriculum-map/review-control";
+import { changeCustomReview, customReviewView, linkSentReview, myReviews, unlinkSentReview } from "../src/server/curriculum-map/review-control";
+import { assignQuestions } from "../src/server/teacher/assign";
 import { UI_STRINGS } from "../src/i18n/en";
 import { ar } from "../src/i18n/ar";
 
@@ -81,5 +82,37 @@ describe("🗑 Review Builder: remove several sections at once", () => {
       assert.ok((UI_STRINGS as readonly string[]).includes(k), `en: ${k}`);
       assert.ok((ar as Record<string, string>)[k], `ar: ${k}`);
     }
+  });
+
+  test("🔗 a sent Review follows every later change automatically", async () => {
+    let v = await customReviewView(repo, A, 4);
+    const tA = (await repo.findUnique("Teacher", { userId: A.userId }))!;
+    const classId = s((await repo.findMany("ClassTeacher", { teacherId: tA.id }))[0].classId);
+    const asked = v.questions.slice(0, v.count).map((q) => q.id);
+    const sent = await assignQuestions(repo, A, { classId, questionIds: asked, title: "Final Revision", exactTitle: true, source: "CURRICULUM", test: true, testCap: 10000 });
+    const qCount = async () => repo.count("AssessmentQuestion", { assessmentId: s((await repo.findUnique("Assignment", { id: sent.assignmentId }))!.assessmentId) });
+    assert.equal(await qCount(), asked.length);
+
+    // not linked yet: a change does not reach it (this is what the teacher saw: still the old number)
+    v = await changeCustomReview(repo, A, 4, { op: "count", count: 2 });
+    assert.equal(await qCount(), asked.length);
+    assert.deepEqual(v.linkedSends, []);
+
+    // linked once (⭐ Assign or "Update" does this) → every later save reaches the students
+    await linkSentReview(repo, A, 4, sent.assignmentId);
+    v = await changeCustomReview(repo, A, 4, { op: "count", count: 3 });
+    assert.equal(await qCount(), 3);
+    assert.equal(v.linkedSends.length, 1);
+    assert.equal(v.linkedSends[0].questions, 3);
+    v = await changeCustomReview(repo, A, 4, { op: "removeSections", labels: [v.sections[0].label] });
+    assert.equal(await qCount(), v.count, "removing a section updates the sent Review too");
+    assert.ok(!(await myReviews(repo, A)).some((r) => r.code.startsWith("LINK.")), "the link is not shown as a Review");
+
+    // stop updating → later changes no longer reach it
+    await unlinkSentReview(repo, A, 4, sent.assignmentId);
+    const before = await qCount();
+    v = await changeCustomReview(repo, A, 4, { op: "count", count: 1 });
+    assert.equal(await qCount(), before);
+    assert.deepEqual(v.linkedSends, []);
   });
 });
