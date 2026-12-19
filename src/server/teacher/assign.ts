@@ -983,6 +983,33 @@ export interface SentReviewSummary { assignmentId: string; title: string; create
   goal?: number | null }
 
 /**
+ * 📚 Dec 2026 (owner: "خليهم بنفس الترتيب — الأسئلة من البداية إلى النهاية بنفس ترتيب الـ selections"): turn an
+ * already-sent ADAPTIVE Review into a FIXED one in place — same Assignment, same link. Every student then answers
+ * every question of the set from the first to the last, in the set's own order (the Review page's lesson order),
+ * one after another; questions they already answered are skipped (their answers keep counting). Always safe, unlike
+ * the opposite direction: a fixed set simply serves the first question the student has not answered yet.
+ */
+export async function convertReviewToFixed(repo: Repo, actor: Actor, input: { assignmentId: string }, now = new Date()): Promise<{ questions: number }> {
+  assertCan(actor, "assignments:create");
+  const a = await repo.findUnique("Assignment", { id: input.assignmentId });
+  if (!a || a.deletedAt) throw new ForbiddenError("Assignment not found.");
+  if (a.target !== "ASSESSMENT" || !a.assessmentId) throw new ValidationError("Only a sent Review can be changed this way.");
+  await assertClassAccess(repo, actor, s(a.classId));
+  const set = await repo.findUnique("Assessment", { id: a.assessmentId });
+  if (!set) throw new ForbiddenError("Assignment not found.");
+  const questions = await repo.count("AssessmentQuestion", { assessmentId: a.assessmentId });
+  await repo.transaction(async (tx) => {
+    await tx.updateMany("Assessment", { id: a.assessmentId }, { isAdaptive: false, targetCorrect: null, maxQuestions: Math.max(1, questions) });
+    // the same order for everyone: no per-student shuffling
+    await tx.updateMany("Assignment", { id: input.assignmentId }, { shuffle: false });
+    await audit(tx, { actorId: actor.userId, action: "assignment.convert_to_fixed", entityType: "Assignment", entityId: input.assignmentId, before: { isAdaptive: Boolean(set.isAdaptive), shuffle: Boolean(a.shuffle) }, after: { isAdaptive: false, shuffle: false, questions }, at: now });
+  });
+  const fresh = await repo.findUnique("Assignment", { id: input.assignmentId });
+  if (fresh) await refreshQuestionSets(repo, [fresh], null, now);
+  return { questions };
+}
+
+/**
  * 🎯 Dec 2026 (owner: "عايز أعدل ٥٠ اللي فوق — الطالب يحل كل أسئلة الـ Review"): change the goal of an already-sent
  * ADAPTIVE Review in place. `targetCorrect` null = every question of the Review (no goal): each student answers the
  * whole pool, still moving Below ↔ On ↔ Above. A number (5–50) = finish at that many correct answers (as before; such

@@ -7,7 +7,7 @@ import {
   type CustomReviewChange, type CustomReviewView, type ReviewSetUnit, type ReviewSkillUnit, type SchoolTeacher, type WrittenQuestion,
 } from "@/server/curriculum-map/review-control";
 import type { BankFilter, BankResults, CopyEdit } from "@/server/tests/review";
-import { assignQuestions, convertReviewToAdaptive, sentReviewAssignmentsForClass, setSentReviewGoal, updateSentReview, type ConvertReviewToAdaptiveResult, type SentReviewSummary, type UpdateSentReviewResult } from "@/server/teacher/assign";
+import { assignQuestions, convertReviewToAdaptive, convertReviewToFixed, sentReviewAssignmentsForClass, setSentReviewGoal, updateSentReview, type ConvertReviewToAdaptiveResult, type SentReviewSummary, type UpdateSentReviewResult } from "@/server/teacher/assign";
 
 type Out<T> = { ok: true; value: T } | { ok: false; message: string };
 const known = (e: unknown) => e instanceof ValidationError || e instanceof ForbiddenError;
@@ -164,4 +164,10 @@ export async function convertReviewToAdaptiveAction(assignmentId: string, input?
 export async function setSentReviewGoalAction(assignmentId: string, targetCorrect: number | null): Promise<Out<{ goal: number | null; questions: number }>> {
   const actor = await requireActor(TEACHER);
   return run(() => setSentReviewGoal(repo, actor, { assignmentId: String(assignmentId ?? ""), targetCorrect: targetCorrect === null ? null : Number(targetCorrect) }, new Date()));
+}
+
+/** 📚 Make an already-sent Adaptive Review Fixed: every student answers every question in the Review's order. */
+export async function convertReviewToFixedAction(assignmentId: string): Promise<Out<{ questions: number }>> {
+  const actor = await requireActor(TEACHER);
+  return run(() => convertReviewToFixed(repo, actor, { assignmentId: String(assignmentId ?? "") }, new Date()));
 }

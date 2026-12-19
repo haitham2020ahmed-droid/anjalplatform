@@ -8,7 +8,7 @@ import type { MapSourceQuestion } from "@/server/tests/map-source";
 import type { SkillFamily } from "@/server/teacher/home";
 import {
   customBankAction, customDeleteArchiveAction, customDetailAction, customDraftAction, customEditAction, customOptionsBulkAction, customReviewAssignAction, customReviewChangeAction,
-  convertReviewToAdaptiveAction, customReviewAction, setSentReviewGoalAction, customReviewUnlinkAction, customReviewUpdateAction, customSetChoicesAction, customShareAction, customSkillChoicesAction, customWriteAction, schoolTeachersAction, sentReviewsForClassAction, setPreviewAction, skillPreviewAction,
+  convertReviewToAdaptiveAction, convertReviewToFixedAction, customReviewAction, setSentReviewGoalAction, customReviewUnlinkAction, customReviewUpdateAction, customSetChoicesAction, customShareAction, customSkillChoicesAction, customWriteAction, schoolTeachersAction, sentReviewsForClassAction, setPreviewAction, skillPreviewAction,
 } from "@/app/teacher/review-builder/actions";
 import type { SentReviewSummary } from "@/server/teacher/assign";
 // 🔎 the SAME cross-grade "Find a skill and assign it" search the teacher already knows from the Teacher Home page
@@ -1023,6 +1023,14 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
                             setAssignMsg(r.ok ? { ok: true, text: t("Saved ✓ — goal: {n} correct answers.", { n: r.value.goal ?? 0 }) } : { ok: false, text: r.message });
                             if (r.ok) sentReviewsForClassAction(classId).then((rr) => { if (rr.ok) setSentReviews(rr.value); });
                           })}>{t("Set as the goal")}</button>
+                      </div>
+                      <div className="mt-2 border-t border-sky-200 pt-2">
+                        <button type="button" className="rounded-full bg-brand-navy px-3 py-1 text-sm font-semibold text-white disabled:opacity-50" disabled={busy}
+                          onClick={() => go(async () => {
+                            const r = await convertReviewToFixedAction(sr.assignmentId);
+                            setAssignMsg(r.ok ? { ok: true, text: t("Saved ✓ — the Review is Fixed now: every student answers all {n} questions from the first to the last, in the order of this page. Answers already given still count.", { n: r.value.questions }) } : { ok: false, text: r.message });
+                            if (r.ok) sentReviewsForClassAction(classId).then((rr) => { if (rr.ok) setSentReviews(rr.value); });
+                          })}>📚 {t("Same order for everyone: question 1 to the last (Fixed)")}</button>
                       </div>
                       <p className="mt-1 text-xs text-sky-800">{t("A student who already finished stays finished.")}</p>
                     </div>

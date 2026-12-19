@@ -15,7 +15,7 @@ import { parseCurriculumMap } from "../src/server/curriculum-map/source";
 import { seedCurriculumMap } from "../src/server/curriculum-map/seed";
 import { clearMapCache } from "../src/server/curriculum-map/questions";
 import { askedInLessonOrder, changeCustomReview, customReviewView, linkSentReview, myReviews, unlinkSentReview } from "../src/server/curriculum-map/review-control";
-import { assignQuestions, sentReviewAssignmentsForClass, setSentReviewGoal, updateSentReview } from "../src/server/teacher/assign";
+import { assignQuestions, convertReviewToFixed, sentReviewAssignmentsForClass, setSentReviewGoal, updateSentReview } from "../src/server/teacher/assign";
 import { startQuiz, submitQuizAnswer } from "../src/server/practice/session";
 import { UI_STRINGS } from "../src/i18n/en";
 import { ar } from "../src/i18n/ar";
@@ -191,5 +191,27 @@ describe("🗑 Review Builder: remove several sections at once", () => {
     assert.deepEqual(await setIds(), want);
     assert.equal(r.lockedKept, 0); assert.equal(r.answeredRemoved, 1); assert.equal(r.questions, 3);
     assert.ok((await repo.count("QuestionAttempt", { questionId: first })) >= 1, "the student's answer is kept");
+  });
+
+  test("📚 a sent Adaptive Review becomes Fixed: every student, every question, first to last in the set's order", async () => {
+    const tA = (await repo.findUnique("Teacher", { userId: A.userId }))!;
+    const classId = s((await repo.findMany("ClassTeacher", { teacherId: tA.id }))[0].classId);
+    const mcType = (await repo.findMany("QuestionType", { code: "MULTIPLE_CHOICE" }))[0];
+    const mc = (await repo.findMany("Question", { status: "PUBLISHED", typeId: mcType.id, deletedAt: null, passageId: null })).filter((q) => s(q.externalRef).startsWith("G4-")).map((q) => s(q.id)).slice(10, 14);
+    const sent = await assignQuestions(repo, A, { classId, questionIds: mc, title: "To fixed", exactTitle: true, source: "CURRICULUM", adaptive: { maxQuestions: mc.length, targetCorrect: 50 } });
+    const r = await convertReviewToFixed(repo, A, { assignmentId: sent.assignmentId });
+    assert.equal(r.questions, 4);
+    const a = (await repo.findUnique("Assignment", { id: sent.assignmentId }))!;
+    const set = (await repo.findUnique("Assessment", { id: s(a.assessmentId) }))!;
+    assert.equal(Boolean(set.isAdaptive), false); assert.equal(set.targetCorrect ?? null, null); assert.equal(Boolean(a.shuffle), false);
+    const enrolled = (await repo.findMany("AssignmentStudent", { assignmentId: sent.assignmentId }))[0];
+    const stu = (await repo.findUnique("Student", { id: s(enrolled.studentId) }))!;
+    const student = await resolveActor(repo, (await repo.findUnique("User", { id: s(stu.userId) }))!);
+    let v = await startQuiz(repo, student, sent.assignmentId);
+    assert.equal(v.question?.questionId, mc[0], "starts at the first question");
+    assert.equal(v.total, 4);
+    await submitQuizAnswer(repo, student, { assignmentId: sent.assignmentId, questionId: mc[0], response: "A" });
+    v = await startQuiz(repo, student, sent.assignmentId);
+    assert.equal(v.question?.questionId, mc[1], "then the second, in order");
   });
 });
