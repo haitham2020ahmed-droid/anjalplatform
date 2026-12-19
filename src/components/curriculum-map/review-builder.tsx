@@ -166,6 +166,22 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
     if (r.ok) setFlatOptions((p) => ({ ...p, ...r.value }));
   };
   const [sectionInputs, setSectionInputs] = useState<Record<string, string>>({});
+  // 🗑 fix (Dec 2026, "اقدر الغي اكثر من درس"): tick several section rows, then remove them all in ONE save. The
+  // old single-row 🗑 Remove asked through a browser pop-up (window.confirm) — some browsers and in-app windows
+  // block those pop-ups silently, so pressing Remove did nothing. Both now ask on the page itself instead.
+  const [pickedRows, setPickedRows] = useState<Set<string>>(new Set());
+  const [confirmRemove, setConfirmRemove] = useState<string>("");
+  const MANY = "\u0000many";
+  const removeRows = (labels: string[]) => go(async () => {
+    const questionIds = labels.flatMap((l) => questionsOf(l).map((x) => x.id));
+    const r = await customReviewChangeAction(grade, { op: "removeSections", labels, questionIds }, rev);
+    setConfirmRemove("");
+    if (apply(r, t("Removed ✓ ({n} sections)", { n: labels.length }))) {
+      setPickedRows(new Set());
+      if (labels.includes(openSection)) setOpenSection("");
+    }
+  });
+  const togglePicked = (label: string) => setPickedRows((p) => { const n = new Set(p); if (n.has(label)) n.delete(label); else n.add(label); return n; });
   const sectionValue = (label: string, take: number) => sectionInputs[label] ?? String(take);
   // 🐛 fix (Oct 2026, "لازم امشي واحد واحد واضغط save"): used to fall back to the server's last-SAVED `sec.take` for
   // every section except the one just clicked — so typing new numbers into several rows and saving only one row
@@ -359,6 +375,40 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
       {level !== "ANY" && v.sections.length > 0 && visibleSections.length === 0 && (
         <p className="rounded-xl bg-white p-4 text-sm text-slate-600 ring-1 ring-slate-200">{t("No sections of this level yet.")}</p>
       )}
+      {!flatView && visibleSections.length > 0 && (() => {
+        // 🗑 fix (Dec 2026, "اقدر الغي اكثر من درس"): bulk bar — stays on screen while scrolling the rows.
+        const shownLabels = visibleSections.map((sec) => sec.label);
+        const picked = shownLabels.filter((l) => pickedRows.has(l));
+        const allPicked = picked.length === shownLabels.length;
+        const pickedQs = picked.reduce((n, l) => n + questionsOf(l).length, 0);
+        return (
+          <div className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-xl bg-white/95 p-3 shadow-sm ring-1 ring-slate-200 backdrop-blur print:hidden">
+            <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+              <input type="checkbox" className="h-4 w-4" checked={allPicked} disabled={busy}
+                onChange={() => setPickedRows(allPicked ? new Set() : new Set(shownLabels))} />
+              {t("Select all shown")}
+            </label>
+            <span className="text-sm text-slate-600">{t("{n} selected", { n: picked.length })}</span>
+            {picked.length > 0 && confirmRemove !== MANY && (
+              <>
+                <button type="button" className="rounded-full px-3 py-1.5 text-sm font-semibold text-red-700 ring-1 ring-red-300 hover:bg-red-50" disabled={busy}
+                  onClick={() => setConfirmRemove(MANY)}>🗑 {t("Remove selected ({n})", { n: picked.length })}</button>
+                <button type="button" className="rounded-full px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100" disabled={busy}
+                  onClick={() => setPickedRows(new Set())}>{t("Clear")}</button>
+              </>
+            )}
+            {picked.length > 0 && confirmRemove === MANY && (
+              <span className="flex flex-wrap items-center gap-2 rounded-lg bg-red-50 px-3 py-1.5 text-sm text-red-900 ring-1 ring-red-200">
+                {t("Remove {n} sections ({q} questions) from this Review?", { n: picked.length, q: pickedQs })}
+                <button type="button" className="rounded-full bg-red-600 px-3 py-1 font-semibold text-white hover:bg-red-700" disabled={busy}
+                  onClick={() => removeRows(picked)}>{busy ? t("Removing…") : t("Yes, remove")}</button>
+                <button type="button" className="rounded-full px-2 py-1 text-red-800 hover:bg-red-100" disabled={busy} onClick={() => setConfirmRemove("")}>{t("Cancel")}</button>
+              </span>
+            )}
+            {msg && <span role={msg.ok ? "status" : "alert"} className={`ms-auto text-sm ${msg.ok ? "text-teal-800" : "text-red-700"}`}>{msg.text}</span>}
+          </div>
+        );
+      })()}
       {!flatView && (
       <ol className="space-y-2" aria-label={t("Sections of the Review")}>
         {visibleSections.map((sec) => {
@@ -369,6 +419,8 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
           return (
             <li key={sec.label || "·"} className="rounded-xl bg-white ring-1 ring-slate-200">
               <div className="flex flex-wrap items-center gap-2 p-3">
+                <input type="checkbox" className="h-4 w-4 shrink-0 print:hidden" checked={pickedRows.has(sec.label)} disabled={busy}
+                  aria-label={t("Select {section}", { section: label })} onChange={() => togglePicked(sec.label)} />
                 <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-start" aria-expanded={open}
                   onClick={() => setOpenSection(open ? "" : sec.label)}>
                   <span aria-hidden="true" className="text-slate-500">{open ? "▲" : "▼"}</span>
@@ -387,10 +439,19 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
                 </label>
                 {/* 🗑 fix (Oct 2026, "احذف اي نقطه من هنا"): remove this ONE section+level row's questions from the
                     Review in one click — every other row is untouched. */}
-                <button type="button" className="shrink-0 rounded-full px-2 py-1 text-xs font-semibold text-red-700 ring-1 ring-red-200 hover:bg-red-50" disabled={busy}
-                  onClick={() => go(async () => { if (window.confirm(t('Remove "{section}" from this Review? (Every other section stays as it is.)', { section: label }))) apply(await customReviewChangeAction(grade, { op: "removeSection", label: sec.label }, rev), t("Saved ✓")); })}>
-                  🗑 {t("Remove")}
-                </button>
+                {confirmRemove === sec.label ? (
+                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-xs text-red-900 ring-1 ring-red-200">
+                    {t("Remove?")}
+                    <button type="button" className="rounded-full bg-red-600 px-2 py-0.5 font-semibold text-white hover:bg-red-700" disabled={busy}
+                      onClick={() => removeRows([sec.label])}>{t("Yes")}</button>
+                    <button type="button" className="rounded-full px-1.5 py-0.5 hover:bg-red-100" disabled={busy} onClick={() => setConfirmRemove("")}>✕</button>
+                  </span>
+                ) : (
+                  <button type="button" className="shrink-0 rounded-full px-2 py-1 text-xs font-semibold text-red-700 ring-1 ring-red-200 hover:bg-red-50" disabled={busy}
+                    onClick={() => setConfirmRemove(sec.label)}>
+                    🗑 {t("Remove")}
+                  </button>
+                )}
               </div>
               {peeking && !open && (
                 <div className="space-y-1 border-t border-slate-100 bg-slate-50 p-3 text-xs text-slate-700">

@@ -7742,4 +7742,11 @@ export const ar: Record<UiString, string> = {
   "Moved to {cls}. {n} open assignment(s) from this class no longer show in their My Work (answers are kept).": "نُقل إلى {cls}. {n} من مهام هذا الفصل المفتوحة لم تعد تظهر في «أعمالي» (الإجابات محفوظة).",
   "Moving a student to a class of another grade changes their grade. Ask the school admin.": "نقل طالب إلى فصل في صف آخر يغيّر صفه الدراسي. اطلب ذلك من إدارة المدرسة.",
   "Choose the class to move the student to.": "اختر الفصل الذي تريد نقل الطالب إليه.",
+  "Removed ✓ ({n} sections)": "تم الحذف ✓ ({n} أقسام)",
+  "Remove selected ({n})": "حذف المحدد ({n})",
+  "Remove {n} sections ({q} questions) from this Review?": "حذف {n} أقسام ({q} سؤال) من هذه المراجعة؟",
+  "Removing…": "جارٍ الحذف…",
+  "Yes, remove": "نعم، احذف",
+  "Remove?": "حذف؟",
+  "Select {section}": "اختيار {section}",
 };

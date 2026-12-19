@@ -774,6 +774,11 @@ export type CustomReviewChange =
   | { op: "sectionCounts"; counts: Record<string, number> }
   /** 🗑 fix (Oct 2026, "احذف اي نقطه من هنا"): same as ReviewChange's "removeSection" — see its comment. */
   | { op: "removeSection"; label: string }
+  /** 🗑 fix (Dec 2026, "اقدر الغي اكثر من درس"): remove several section rows at once. `labels` are the rows the
+   * teacher ticked; `questionIds` are the questions the screen showed under those rows. Both are used: a question
+   * is removed when it belongs to one of the labels OR is one of the ids sent, so the rows always go even if a
+   * label was written a little differently. Every other row stays as it is. */
+  | { op: "removeSections"; labels: string[]; questionIds?: string[] }
   /** 🔄 fix (Oct 2026, "ضيف خيار ان المعلم يقدر يبدل السؤال"): same as ReviewChange's "swapQuestion" — see its
    * comment. */
   | { op: "swapQuestion"; label: string; outId: string; inId?: string }
@@ -923,6 +928,26 @@ export async function changeCustomReview(repo: Repo, actor: Actor, grade: number
     st.questionIds = st.questionIds.filter((id) => !removeSet.has(id));
     for (const id of group.ids) if (!st.hiddenIds.includes(id)) st.hiddenIds.push(id);
     // (writeCustom() below clamps `count` to the new questionIds.length, same as the single-question "remove" op.)
+  } else if (c.op === "removeSections") {
+    // 🗑 fix (Dec 2026, "اقدر الغي اكثر من درس"): see the op's comment above.
+    const labels = new Set((Array.isArray(c.labels) ? c.labels : []).map(s).filter(Boolean));
+    const sent = new Set((Array.isArray(c.questionIds) ? c.questionIds : []).map(s).filter(Boolean));
+    if (!labels.size && !sent.size) throw new ValidationError("Tick the sections to remove first.");
+    const removeSet = new Set<string>();
+    if (labels.size) {
+      const rows = await describePicks(repo, actor, st.questionIds, MAX_REVIEW);
+      for (const g2 of sectionGroups(rows)) if (labels.has(g2.label)) for (const id of g2.ids) removeSet.add(id);
+    }
+    for (const id of sent) if (st.questionIds.includes(id)) removeSet.add(id);
+    if (!removeSet.size) throw new ValidationError("Those sections are not in your Review.");
+    if (removeSet.size >= st.questionIds.length) throw new ValidationError("Keep at least one section in the Review — to start over, press \"Save & start new\".");
+    // Keep the questions still asked first, in the same order, so the other rows keep their own "Take".
+    const asked = new Set(st.questionIds.slice(0, st.count));
+    const removedAsked = [...removeSet].filter((id) => asked.has(id)).length;
+    st.questionIds = st.questionIds.filter((id) => !removeSet.has(id));
+    const hidden = new Set(st.hiddenIds);
+    for (const id of removeSet) if (!hidden.has(id)) { hidden.add(id); st.hiddenIds.push(id); }
+    st.count = Math.max(1, st.count - removedAsked);
   } else if (c.op === "swapQuestion") {
     // 🔄 fix (Oct 2026, "ضيف خيار ان المعلم يقدر يبدل السؤال"): same as ReviewChange's "swapQuestion" — see its
     // comment.
