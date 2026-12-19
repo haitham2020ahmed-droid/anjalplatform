@@ -179,7 +179,7 @@ export async function describePicks(repo: Repo, actor: Actor, ids: string[], lim
   staff(actor);
   const list = [...new Set((ids ?? []).map(s).filter(Boolean))].slice(0, limit);
   if (!list.length) return [];
-  const [items, qs] = await Promise.all([loadQuestionItems(repo, list), repo.findMany("Question", { id: { in: list } }, { select: ["id", "typeId", "difficultyLevel", "skillId"] })]);
+  const [items, qs] = await Promise.all([loadQuestionItems(repo, list), repo.findMany("Question", { id: { in: list } }, { select: ["id", "typeId", "difficultyLevel", "skillId", "tags"] })]);
   const [types, skills] = qs.length ? await Promise.all([
     repo.findMany("QuestionType", { id: { in: [...new Set(qs.map((q) => s(q.typeId)))] } }, { select: ["id", "code", "name"] }),
     repo.findMany("Skill", { id: { in: [...new Set(qs.map((q) => s(q.skillId)))] } }, { select: ["id", "name"] }),
@@ -197,8 +197,18 @@ export async function describePicks(repo: Repo, actor: Actor, ids: string[], lim
     const t = typeOf.get(s(q.typeId));
     const n = nodeOf.get(s(linkOf.get(id)?.nodeId));
     const skill = s(skillOf.get(s(q.skillId))?.name);
-    return [{ id, stem: s(it.stem).slice(0, 220), type: s(t?.code), typeLabel: s(t?.name ?? t?.code), level: (n?.level ?? fromDifficulty(Number(q.difficultyLevel ?? 4))) as QLevel, passageTitle: it.passageTitle ?? null, contentKey: contentKey(it), section: n ? `${setHeading(n)} · ${sectionLabel(n)}` : skill ? `🧩 ${skill}` : "", code: n?.code ?? "", skill }];
+    // 📝 Teacher-made Review (Dec 2026): a question from a teacher's own file is grouped under the file's lesson
+    const lesson = !n ? teacherLessonOf(q.tags) : "";
+    return [{ id, stem: s(it.stem).slice(0, 220), type: s(t?.code), typeLabel: s(t?.name ?? t?.code), level: (n?.level ?? fromDifficulty(Number(q.difficultyLevel ?? 4))) as QLevel, passageTitle: it.passageTitle ?? null, contentKey: contentKey(it), section: n ? `${setHeading(n)} · ${sectionLabel(n)}` : lesson ? `📝 ${lesson}` : skill ? `🧩 ${skill}` : "", code: n?.code ?? "", skill }];
   });
+}
+
+/** 📝 The lesson a Teacher-made Review question was written for (its tags), "" for every other question. */
+function teacherLessonOf(tags: unknown): string {
+  let t: unknown = tags;
+  if (typeof t === "string") { try { t = JSON.parse(t); } catch { return ""; } }
+  const v = t && typeof t === "object" ? (t as Record<string, unknown>).teacherLesson : null;
+  return typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 120) : "";
 }
 
 /**

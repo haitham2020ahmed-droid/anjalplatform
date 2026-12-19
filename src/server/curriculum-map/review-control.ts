@@ -30,6 +30,7 @@ import { anthropicProvider, buildPrompt, chooseAiProvider, geminiProvider, parse
 import { aiEnv } from "../ai/env";
 import { aiSettings, rateState } from "../ai/engine";
 import { assignQuestions, updateSentReview, type UpdateSentReviewResult } from "../teacher/assign";
+import { teacherMadeTitles } from "./teacher-made";
 
 const s = (v: unknown) => String(v ?? "");
 // 🔓 r90 ("خليه بدون حد"): no practical cap any more, on a single Text Set's Review or the multi-Set Review Builder
@@ -731,6 +732,12 @@ async function customStateOf(repo: Repo, actor: Actor, grade: number, rev?: stri
   return { questionIds, hiddenIds, count: Math.max(0, Math.min(Number(row.count) || 0, questionIds.length)) };
 }
 
+/** 📝 Teacher-made Review (teacher-made.ts): store a new Review Builder row (`rev`) holding these questions. */
+export async function customReviewStore(repo: Repo, actor: Actor, grade: number, questionIds: string[], count: number, now: Date, rev: string): Promise<void> {
+  teacherOnly(actor);
+  await writeCustom(repo, actor, Math.trunc(Number(grade)), { questionIds, hiddenIds: [], count }, now, rev);
+}
+
 async function writeCustom(repo: Repo, actor: Actor, grade: number, st: CustomState, now: Date, rev?: string): Promise<void> {
   const code = customCode(grade, rev);
   const ids = [...new Set(st.questionIds)].slice(0, MAX_REVIEW);
@@ -1302,6 +1309,7 @@ export async function myReviews(repo: Repo, actor: Actor): Promise<MyReviewRow[]
   if (!rows.length) return [];
   const nodes = await attachmentNodes(repo, actor.schoolId!);
   const nodeByCode = new Map(nodes.map((n) => [n.code.toUpperCase(), n]));
+  const tmTitles = await teacherMadeTitles(repo, rows.filter((r) => /^CUSTOM\.G\d+\.Atm/i.test(s(r.code))).map((r) => s(json<string[]>(r.questionIds, [])[0])));
   const out: MyReviewRow[] = rows.filter((r) => !isLinkCode(s(r.code))).map((r) => {
     const code = s(r.code);
     const chosen = json<string[]>(r.questionIds, []).length;
@@ -1315,6 +1323,11 @@ export async function myReviews(repo: Repo, actor: Actor): Promise<MyReviewRow[]
       const rev = m[2] || null;
       if (!grade) return { ...base, title: "Review Builder", grade: null, href: "/teacher/review-builder", stale: false };
       if (!rev) return { ...base, title: `Review Builder · Grade ${grade}`, grade, href: `/teacher/review-builder?grade=${grade}`, stale: false };
+      // 📝 a Teacher-made Review (from the teacher's own file): its own title, kept on its questions
+      if (/^tm/.test(rev)) {
+        const first = json<string[]>(r.questionIds, [])[0] ?? "";
+        return { ...base, title: `📝 ${tmTitles.get(s(first)) || "Teacher-made Review"} · Grade ${grade}`, grade, href: `/teacher/review-builder?grade=${grade}&rev=${encodeURIComponent(rev)}`, stale: false };
+      }
       const when = new Date(base.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
       return { ...base, title: `Review Builder · Grade ${grade} — ${when}`, grade, href: `/teacher/review-builder?grade=${grade}&rev=${encodeURIComponent(rev)}`, stale: false };
     }

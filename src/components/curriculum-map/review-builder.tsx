@@ -364,7 +364,12 @@ export function ReviewBuilder({ grade, rev, initial, sets, skillUnits, roster }:
           <button type="button" className="rounded-full px-2 text-sm text-violet-700 hover:bg-violet-100" onClick={() => setSharePanel(null)}>✕</button>
         </div>
       )}
-      {rev && (
+      {rev && /^tm/.test(rev) && (
+        <p className="rounded-xl bg-violet-50 px-4 py-2 text-sm text-violet-900 ring-1 ring-violet-200">
+          📝 {t("Teacher-made Review: your own questions from your file. Edit, take, print and assign it like any Review.")}
+        </p>
+      )}
+      {rev && !/^tm/.test(rev) && (
         <p className="rounded-xl bg-amber-50 px-4 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
           📦 {t("This is a saved Review, kept separate from your current Grade {n} Review Builder — changes here only affect this saved copy.", { n: grade })}{" "}
           <Link href={`/teacher/review-builder?grade=${grade}`} className="font-semibold underline">{t("Open the current one →")}</Link>

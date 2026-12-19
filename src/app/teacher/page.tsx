@@ -74,6 +74,7 @@ export default async function TeacherHome({ searchParams }: { searchParams?: Pro
     { href: "/teacher/map-center", label: "MAP", line: "target" },
     { href: "/teacher/learn", label: "Learn", line: "learn" },
     ...(nafs ? [{ href: "/teacher/nafs", label: "NAFS", line: "flag" as LineIconName }] : []),
+    { href: "/teacher/teacher-made", label: "Teacher-made Review", line: "file" },
     { href: "/teacher/assigned", label: "Assigned", line: "inbox" },
     { href: "/teacher/class-signin", label: "Class sign-in", line: "qr" },
   ];

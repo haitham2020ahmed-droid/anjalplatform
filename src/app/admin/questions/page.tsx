@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/page-header";
 import { getActor, repo, requireActor } from "@/server/auth/next";
 import { can } from "@/server/auth/rbac";
 import { getT } from "@/i18n/server";
+import { teacherMadeWaitingCount } from "@/server/curriculum-map/teacher-made";
 import { STATUSES, type QuestionStatus } from "@/server/admin/questions";
 import { MATCH_MAX, SORTS, bankBanners, bankStatusCounts, familiesMatching, familyOptions, listBankPage, moveTargets, type BankListFilter, type SortKey } from "@/server/admin/questions-list";
 import { countDeletionRequests } from "@/server/admin/question-requests";
@@ -35,6 +36,7 @@ export default async function QuestionsPage({ searchParams }: { searchParams: Pr
   const { t } = await getT();
   const sp = await searchParams;
   const isAdmin = actor.role === "SCHOOL_ADMIN" || actor.role === "SUPER_ADMIN";
+  const tmWaiting = isAdmin ? await teacherMadeWaitingCount(repo, actor).catch(() => 0) : 0;
   const status = (["ALL", ...STATUSES] as string[]).includes(sp.status ?? "") ? (sp.status as QuestionStatus | "ALL") : actor.role === "TEACHER" ? "PUBLISHED" : "ALL";
   const filter: BankListFilter = {
     q: sp.q?.trim().slice(0, 100) || undefined, family: sp.family?.slice(0, 200) || undefined, type: TYPES.some(([v]) => v === sp.type) ? sp.type : undefined,
@@ -79,6 +81,8 @@ export default async function QuestionsPage({ searchParams }: { searchParams: Pr
       <PageHeader back={{ href: actor.role === "TEACHER" ? "/teacher" : "/admin", label: "Home" }} icon="book" title="Questions"
         subtitle={t("Search, preview and edit every question. Open a row to see its choices and answer.")}>
         <Link href="/admin/questions/new" className="rounded-xl bg-brand-navy px-5 py-2.5 font-semibold text-white hover:bg-brand-purple">{t("New question")}</Link>
+        {/* 📝 Dec 2026: teacher-made questions waiting to join the shared bank */}
+        {isAdmin && tmWaiting > 0 && <Link href="/admin/teacher-made" prefetch={false} className="inline-flex items-center gap-2 rounded-xl bg-violet-50 px-4 py-2.5 font-semibold text-violet-900 ring-1 ring-violet-200 hover:ring-violet-400">📝 {t("Teacher-made questions ({n})", { n: tmWaiting })}</Link>}
         {actor.role === "SCHOOL_ADMIN" && <Link href="/admin/questions/load" prefetch={false} className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 font-semibold text-brand-navy ring-1 ring-slate-300 hover:ring-brand-teal"><LineIcon name="download" className="h-5 w-5" />{t("Load new questions")}</Link>}
         {isAdmin && (
           <Link href={qs({ offtopic: filter.scopeFlag ? undefined : "1", page: undefined })} prefetch={false} aria-current={filter.scopeFlag ? "page" : undefined}
