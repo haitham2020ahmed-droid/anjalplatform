@@ -71,11 +71,15 @@ const OWN_TEXT = /["“][^"”]{40,}["”]/;
  */
 const INTRODUCES_TEXT = /^(?:an?|one) (?:author|writer|poet|passage|article|story|text|poem|essay|speech|excerpt|selection|short story|news article)\b/i;
 const LONG_LEAD = /^[^.?!]{80,}[.!]\s+\S/;
+const OWN_PARAGRAPH = /^[^\n]{80,}\n\s*\n\s*\S/;
 const THIS_REF = /\b(?:this|the following) (?:passage|article|selection|excerpt|poem|story|text|essay|speech)\b/i;
 export function definitelyNeedsPassage(stem: string): boolean {
   const t = stripMarks(String(stem ?? "")).trim().replace(/\bpassages? of time\b/gi, "time going by");
   if (!t || t.length >= 260 || OWN_TEXT.test(t)) return false;
   if (INTRODUCES_TEXT.test(t) && LONG_LEAD.test(t)) return false; // it describes its text in a full opening sentence
+  // 🩹 Dec 2026: "<a paragraph of 80+ characters>\n\nAccording to the text, why …?" — the paragraph above the
+  // question IS the text (teacher-made SAT-style items)
+  if (OWN_PARAGRAPH.test(String(stem ?? "").trim())) return false;
   if (!STRONG.some((p) => p.test(t))) return false;
   // "Because … over time. According to this passage, …": the stem's own opening is the passage
   if (LONG_LEAD.test(t) && THIS_REF.test(t) && !/\b(?:the) (?:passage|article|selection|excerpt)\b/i.test(t.replace(THIS_REF, ""))) return false;

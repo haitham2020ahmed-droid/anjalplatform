@@ -20,6 +20,7 @@ import { analyzeTeacherMade, createTeacherMade, decideTeacherMade, gradeSkills, 
 import { assignQuestions } from "../src/server/teacher/assign";
 import { toCsv } from "../src/imports/csv";
 import { pdfTextPages } from "../src/server/curriculum-map/teacher-made-pdf";
+import { definitelyNeedsPassage } from "../src/lib/passage-detect";
 import type { AiProvider } from "../src/server/ai/question-generator";
 import { UI_STRINGS } from "../src/i18n/en";
 import { ar } from "../src/i18n/ar";
@@ -173,5 +174,27 @@ describe("📝 Teacher-made Review", () => {
   test("📄 a PDF with no text (scanned pictures) or no AI answer is refused clearly", async () => {
     const fake: AiProvider = { async complete() { return "{\"passages\":[],\"questions\":[],\"skipped\":0}"; } };
     await assert.rejects(analyzeTeacherMade(repo, A, 4, new Uint8Array(readFileSync(join(ROOT, "tests/fixtures/teacher-made-guide.pdf"))), "g.pdf", fake), /No questions/);
+  });
+
+  test("🆕 a grade with no curriculum and no skills (e.g. Grade 11): the file's skills become the grade's skills — no crash", async () => {
+    await repo.create("Grade", { schoolId: admin.schoolId!, level: 11, name: "Grade 11", isActive: true });
+    const csv = toCsv([[...TM_HEADERS],
+      ["Grammar & Conventions", "Direct and Indirect Objects", "Approaching", "The coach handed the players new uniforms. Which word is the direct object?", "coach", "players", "match", "uniforms", "D", ""],
+      ["Vocabulary – Selection 1", "Vocabulary: myriad", "Meeting", "Choose the meaning of myriad.", "few", "countless", "tiny", "single", "B", ""],
+      ["Reading Skills", "", "Exceeding", "Because the bridge was closed for repairs, hundreds of drivers had to take the longer coastal road, and many arrived late.\n\nAccording to the text, why did many drivers arrive late?", "rain", "the bridge was closed", "traffic lights", "a parade", "B", ""],
+    ]);
+    const a = await analyzeTeacherMade(repo, A, 11, new TextEncoder().encode(csv), "g11.csv");
+    assert.equal(a.newSkills, true); assert.equal(a.errors.length, 0, "the paragraph above the question is its own text");
+    assert.ok(a.groups.every((g) => g.matched === "new"));
+    const made = await createTeacherMade(repo, A, { grade: 11, title: "G11 SAT", rows: a.rows, skillFor: {} });
+    assert.equal(made.questions, 3);
+    const v = await customReviewView(repo, A, 11, made.rev);
+    assert.equal(v.questions.length, 3, "every question is servable");
+    const names = (await gradeSkills(repo, A, 11)).map((k) => k.name).sort();
+    assert.deepEqual(names, ["Direct and Indirect Objects", "Reading Skills", "Vocabulary – Selection 1"], "one Vocabulary skill per selection, not one per word");
+    // a second file: the grade now has skills, so nothing new is made
+    const a2 = await analyzeTeacherMade(repo, A, 11, new TextEncoder().encode(csv), "g11.csv");
+    assert.ok(!a2.newSkills && a2.groups.some((g) => g.matched === "exact"));
+    assert.equal(definitelyNeedsPassage("According to the passage, what happened?"), true, "a question without its text is still caught");
   });
 });

@@ -94,7 +94,9 @@ export function TeacherMadeUpload({ grades }: { grades: { level: number; name: s
           )}
           {a.rows.length > 0 && (
             <>
-              <p className="text-sm text-slate-700">{t("Each lesson goes under a skill of the grade. Check the skill the platform chose, or pick another one.")}</p>
+              {a.newSkills
+                ? <p className="rounded-xl bg-violet-50 px-4 py-2 text-sm text-violet-950 ring-1 ring-violet-200">🆕 {t("This grade has no skills on the platform yet, so the skills written in your file become this grade's skills when you create the Review.")}</p>
+                : <p className="text-sm text-slate-700">{t("Each lesson goes under a skill of the grade. Check the skill the platform chose, or pick another one.")}</p>}
               <ul className="divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200">
                 {a.groups.map((g) => (
                   <li key={g.key} className="flex flex-wrap items-center gap-3 p-3">
@@ -103,13 +105,13 @@ export function TeacherMadeUpload({ grades }: { grades: { level: number; name: s
                       <p className="text-xs text-slate-500">
                         {t("{n} questions", { n: g.rows })}
                         {g.skillText && <> · <span dir="ltr">{t("Skill in the file:")} {g.skillText}</span></>}
-                        {" · "}{g.matched === "exact" ? <span className="text-teal-700">✓ {t("found")}</span> : g.matched === "close" ? <span className="text-amber-700">≈ {t("closest skill — please check")}</span> : <span className="text-red-700">{t("no close skill — choose one")}</span>}
+                        {" · "}{g.matched === "new" ? <span className="text-violet-700">🆕 {t("new skill of this grade")}</span> : g.matched === "exact" ? <span className="text-teal-700">✓ {t("found")}</span> : g.matched === "close" ? <span className="text-amber-700">≈ {t("closest skill — please check")}</span> : <span className="text-red-700">{t("no close skill — choose one")}</span>}
                       </p>
                     </div>
-                    <select value={skillFor[g.key] ?? ""} onChange={(e) => setSkillFor((p) => ({ ...p, [g.key]: e.target.value }))} className="w-80 max-w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" dir="ltr">
+                    {g.matched === "new" ? <span className="rounded-lg bg-violet-50 px-2 py-1.5 text-sm text-violet-900 ring-1 ring-violet-200" dir="ltr">🆕 {g.newSkillName}</span> : <select value={skillFor[g.key] ?? ""} onChange={(e) => setSkillFor((p) => ({ ...p, [g.key]: e.target.value }))} className="w-80 max-w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm" dir="ltr">
                       <option value="">{t("— Not sure: the admin will choose —")}</option>
                       {a.skills.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
-                    </select>
+                    </select>}
                   </li>
                 ))}
               </ul>
@@ -151,7 +153,7 @@ export function TeacherMadeUpload({ grades }: { grades: { level: number; name: s
                   {busy ? t("Creating…") : t("Create the Review ({n} questions)", { n: a.rows.length })}
                 </button>
               </div>
-              {unmatched > 0 && <p className="text-xs text-amber-800">{t("{n} lessons have no skill yet: they are kept under the grade's \"not classified\" skill until the admin chooses one.", { n: unmatched })}</p>}
+              {unmatched > 0 && !a.newSkills && <p className="text-xs text-amber-800">{t("{n} lessons have no skill yet: they are kept under the grade's \"not classified\" skill until the admin chooses one.", { n: unmatched })}</p>}
               <p className="text-xs text-slate-500">{t("Your questions work for your students right away. They join the shared question bank once the school admin approves them.")}</p>
             </>
           )}

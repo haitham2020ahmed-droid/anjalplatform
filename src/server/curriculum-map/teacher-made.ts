@@ -25,6 +25,7 @@ import { workbookXlsx, type Sheet } from "../../imports/questions/template-files
 import { unclassifiedSkillId } from "./questions";
 import { customReviewStore, MAX_REVIEW } from "./review-control";
 import { pdfToTeacherMadeRows } from "./teacher-made-pdf";
+import { definitelyNeedsPassage } from "../../lib/passage-detect";
 import { passageForText } from "../admin/passages";
 import type { AiProvider } from "../ai/question-generator";
 
@@ -52,13 +53,17 @@ export interface TmRow {
   /** 📄 PDF only: the AI was not sure of the answer */
   unsure?: boolean;
 }
-export interface TmGroup { key: string; lesson: string; skillText: string; rows: number; suggestedSkillId: string; matched: "exact" | "close" | "none" }
+export interface TmGroup { key: string; lesson: string; skillText: string; rows: number; suggestedSkillId: string; matched: "exact" | "close" | "none" | "new";
+  /** "new": the grade has no skills yet — this name becomes a new skill of the grade when the Review is created */
+  newSkillName?: string }
 export interface TmSkill { id: string; name: string }
 export interface TmPassage { title: string; text: string }
 export interface TmAnalysis {
   grade: number; rows: TmRow[]; errors: { row: number; message: string }[]; groups: TmGroup[]; skills: TmSkill[]; examplesSkipped: number;
   /** 📄 a PDF was read with the AI: its passages, and how many writing / ordering items were left out */
   fromPdf?: boolean; passages?: TmPassage[]; openSkipped?: number;
+  /** 🆕 the grade has no skills yet (e.g. a newly added Grade 11): the file's skill names become its skills */
+  newSkills?: boolean;
 }
 
 function teacherOnly(actor: Actor): void {
@@ -178,6 +183,8 @@ export function parseTeacherMadeRows(table: string[][]): { rows: Omit<TmRow, "gr
     const correct = byLetter >= 0 ? byLetter : filled.findIndex((o) => o.text.toLowerCase() === key.toLowerCase());
     if (correct < 0) { fail(`The correct answer "${key.slice(0, 40)}" is not one of the choices.`); continue; }
     if (!level) { fail("Level must be Approaching, Meeting or Exceeding."); continue; }
+    // a question about "the passage / the text" that is not in the cell would never be shown to a student
+    if (definitelyNeedsPassage(stem)) { fail("The question talks about a passage or text that is not in the file. Put the text in the same cell, above the question."); continue; }
     rows.push({ row: n, lesson, skillText: cell(r, "Skill").slice(0, 191), level, stem: stem.slice(0, 4000), options: filled.map((o) => o.text), correct, explanation: cell(r, "Explanation").slice(0, 1000) });
   }
   return { rows, errors, examplesSkipped };
@@ -219,6 +226,57 @@ export async function gradeSkills(repo: Repo, actor: Actor, grade: number): Prom
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * 🆕 Dec 2026 (owner: a Grade 11 teacher's file crashed — "Grade 11 has no curriculum yet"): a grade made without a
+ * curriculum (or with an empty one) still takes a Teacher-made Review. Its curriculum is created the same way the
+ * admin's "Add grade" creates it (curriculum-manage.ts createGrade), and — only while the grade has NO skills at all
+ * — the file's skill names (or lesson names) become the grade's first skills, so the questions are filed and
+ * reported by real skills. A grade that already has skills never gets new ones (the questions go under existing
+ * skills, as before).
+ */
+async function ensureGradeCurriculum(repo: Repo, schoolId: string, grade: number): Promise<string> {
+  const g = (await repo.findMany("Grade", { schoolId, level: grade }))[0];
+  if (!g) throw new ValidationError(`Grade ${grade} is not set up in this school.`);
+  const cur = (await repo.findMany("Curriculum", { gradeId: g.id }))[0];
+  if (cur) return s(cur.id);
+  const book = await repo.upsert("Book", { code: `SCHOOL-${schoolId.slice(-6)}-G${grade}` }, { title: `${s(g.name) || `Grade ${grade}`} curriculum`, publisher: null, edition: null });
+  const made = await repo.create("Curriculum", { gradeId: g.id, bookId: book.id, name: s(g.name) || `Grade ${grade}`, isActive: true });
+  return s(made.id);
+}
+
+export function newSkillName(skillText: string, lesson: string): string {
+  // "Vocabulary: myriad", "Vocabulary: creed" … are one skill (the word is the question, not the skill)
+  const word = /^\s*vocab\w*\s*[:\-–]/i.test(skillText);
+  const name = word ? (/vocab/i.test(lesson) ? lesson : "Vocabulary") : (skillText || lesson || "Teacher-made questions");
+  return name.replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+function domainOf(name: string): { domain: string; category: string } {
+  const t = name.toLowerCase();
+  if (/vocab|word meaning|context clue|synonym|antonym|affix|prefix|suffix|root word/.test(t)) return { domain: "VOCABULARY", category: "VOCABULARY" };
+  if (/grammar|convention|noun|verb|pronoun|adjective|adverb|object|subject|predicate|appositive|conjunction|clause|phrase|sentence|agreement|tense|punctuation|capitali|comma|spelling/.test(t)) return { domain: "GRAMMAR", category: "GRAMMAR" };
+  if (/simile|metaphor|hyperbole|personification|anaphora|figurative|literary|poem|poetry|theme|character|plot|symbol|imagery|tone|mood/.test(t)) return { domain: "READING", category: "LITERATURE" };
+  return { domain: "READING", category: "COMPREHENSION" };
+}
+
+async function createGradeSkills(repo: Repo, curriculumId: string, grade: number, names: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  let seq = 1;
+  for (const name of [...new Set(names.filter(Boolean))]) {
+    const key = norm(name);
+    if (out.has(key)) continue;
+    const slug = key.replace(/\s+/g, "-").slice(0, 60) || "skill";
+    const code = `G${grade}.tm-${slug}`;
+    const found = (await repo.findMany("Skill", { curriculumId, code }))[0];
+    if (found) { out.set(key, s(found.id)); continue; }
+    const d = domainOf(name);
+    const family = await repo.upsert("SkillFamily", { code: `school.teacher-made.${d.domain.toLowerCase()}` }, { name: `teacher-made · ${d.domain.toLowerCase()}`, domain: d.domain, category: d.category });
+    const sk = await repo.create("Skill", { curriculumId, familyId: family.id, code, name, description: "Made from a Teacher-made Review file (the grade had no skills yet).", domain: d.domain, category: d.category, sequence: seq++, isActive: true });
+    out.set(key, s(sk.id));
+  }
+  return out;
+}
+
 /* ---------------------------------------------------------------------------------------------- analyze / create */
 
 const groupKey = (lesson: string, skillText: string) => `${norm(lesson)}|${norm(skillText)}`;
@@ -250,11 +308,12 @@ export async function analyzeTeacherMade(repo: Repo, actor: Actor, grade: number
     const key = groupKey(r.lesson, r.skillText);
     const grp = groups.get(key);
     if (grp) grp.rows++;
+    else if (!skills.length) groups.set(key, { key, lesson: r.lesson, skillText: r.skillText, rows: 1, suggestedSkillId: "", matched: "new", newSkillName: newSkillName(r.skillText, r.lesson) });
     else { const m = matchSkill(skills, r.skillText, r.lesson); groups.set(key, { key, lesson: r.lesson, skillText: r.skillText, rows: 1, suggestedSkillId: m.id, matched: m.matched }); }
     return { ...r, group: key };
   });
   if (!rows.length && !parsed.errors.length) throw new ValidationError(parsed.examplesSkipped ? "The file has only the example rows. Write your own questions under them." : "The file has no questions.");
-  return { grade: g, rows, errors: parsed.errors, groups: [...groups.values()], skills, examplesSkipped: parsed.examplesSkipped, ...(pdf ? { fromPdf: true, passages: pdf.passages, openSkipped: pdf.skipped } : {}) };
+  return { grade: g, rows, errors: parsed.errors, groups: [...groups.values()], skills, examplesSkipped: parsed.examplesSkipped, ...(skills.length ? {} : { newSkills: true }), ...(pdf ? { fromPdf: true, passages: pdf.passages, openSkipped: pdf.skipped } : {}) };
 }
 
 export interface TmCreateInput { grade: number; title: string; rows: TmRow[]; skillFor: Record<string, string>; passages?: TmPassage[] }
@@ -279,8 +338,11 @@ export async function createTeacherMade(repo: Repo, actor: Actor, input: TmCreat
   }
   const again = parseTeacherMadeRows(table);
   if (again.errors.length) throw new ValidationError(`Row ${list[again.errors[0].row - 2]?.row ?? again.errors[0].row}: ${again.errors[0].message}`);
+  // 🆕 a grade without a curriculum gets one; a grade without any skill gets the file's skills (see above)
+  const curriculumId = await ensureGradeCurriculum(repo, actor.schoolId!, g);
   const skills = await gradeSkills(repo, actor, g);
   const allowed = new Set(skills.map((k) => k.id));
+  const made = skills.length ? new Map<string, string>() : await createGradeSkills(repo, curriculumId, g, again.rows.map((r) => newSkillName(r.skillText, r.lesson)));
   const holding = await unclassifiedSkillId(repo, actor.schoolId!, g);
   const mc = await repo.findUnique("QuestionType", { code: "MULTIPLE_CHOICE" });
   if (!mc) throw new ValidationError("Multiple choice is not set up.");
@@ -299,7 +361,7 @@ export async function createTeacherMade(repo: Repo, actor: Actor, input: TmCreat
     }
     const chosen = s(input.skillFor?.[groupKey(r.lesson, r.skillText)]);
     if (chosen && !allowed.has(chosen)) throw new ValidationError(`"${r.lesson}": choose a skill of Grade ${g}.`);
-    const skillId = chosen || holding;
+    const skillId = chosen || made.get(norm(newSkillName(r.skillText, r.lesson))) || holding;
     const q = await repo.create("Question", {
       externalRef: `TMADE-${rev}-${String(i + 1).padStart(3, "0")}`, skillId, typeId: mc.id, stem: r.stem, content: {}, hint: null, passageId,
       difficultyLevel: LEVEL_DIFFICULTY[r.level], irtA: 1, irtB: 0, irtC: 0.25, estimatedSeconds: 45,
